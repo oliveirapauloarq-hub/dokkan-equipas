@@ -1,5 +1,5 @@
 import { pt } from './pt.js'
-import { MODES, forms, unit, options, memories, requirements, banned, enemyDr } from './engine.js'
+import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential } from './engine.js'
 
 const $ = s => document.querySelector(s), view = $('#view')
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -69,6 +69,15 @@ function cartas() {
   draw()
 }
 
+const HIPO = { add: 'Ataque adicional', crit: 'Crítico', dodge: 'Esquiva' }
+const bestPath = (c, form) => potential(unit(c, { form, dupes: 4 }, names))
+function potencial(c, form) {
+  const p = bestPath(c, form)
+  return `<h3>Melhor potencial e orbs</h3><ol>${p.order.map((k, i) => `<li>${i ? HIPO[k] : `<b>${HIPO[k]}</b>`}</li>`).join('')}</ol>
+    <p>${p.why.length ? `Porquê: ${p.why.join('; ')}.` : 'A passiva não favorece claramente nenhum caminho, por isso vale a ordem mais segura.'}</p>
+    <p><b>Skill orbs:</b> ${HIPO[p.order[0]]} + ${p.stat} nos três espaços. Se te faltarem, usa ${HIPO[p.order[1]]} + ${p.stat}.</p><p class="dim">Sugestão calculada a partir da passiva e do super ataque desta forma da carta.</p>`
+}
+
 function carta(id) {
   const c = byId.get(+id)
   if (!c) return missing()
@@ -83,6 +92,7 @@ function carta(id) {
     <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
     <h3>Passiva: ${esc(f.pn)}</h3><div class="pre">${text(f.pd)}</div>${f.active ? `<h3>Active Skill</h3><div class="pre">${text(f.active)}</div>` : ''}
     ${Object.entries(c.other ?? {}).map(([k, v]) => `<details><summary>${esc(k)}</summary><div class="pre">${text(v)}</div></details>`).join('')}
+    ${['UR', 'LR'].includes(c.r) ? potencial(c, form) : ''}
     <h3>Links</h3><div class="chips">${c.links.map(i => `<span title="${esc(names.links.get(i)?.[1])}">${esc(names.links.get(i)?.[0])}</span>`).join('')}</div>
     <h3>Categorias</h3><div class="chips">${c.cats.map(i => `<span>${esc(names.cats.get(i))}</span>`).join('')}</div>
     ${c.path.length ? `<h3>Caminho de awakenings</h3><ol>${c.path.map(p => `<li>${esc(p.replace(/ \{\d+\}/, ''))}</li>`).join('')}</ol>` : ''}
@@ -161,6 +171,7 @@ function team(r, x, items, noMem, boss) {
   return `<p class="dim">${MODES[r.mode].d}</p><div class="six">${card(r.leader, 'LÍDER')}${r.team.slice(1).map(u => card(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
   <p class="dim">Líder e amigo: ${esc(r.leader.title)}, ${esc(r.leader.name)}. HP da equipa: ${num(r.hp)}.${r.missing.length ? ' <span class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</span>' : ''}</p>
   ${r.rot.map(why).join('')}<b>Flutuantes (3.º lugar)</b><div class="rot">${r.float.map(y => card(y.u, '3.º')).join('')}</div>
+  <details><summary>Potencial e orbs desta equipa</summary><table><tr><th>Carta</th><th>1.º</th><th>2.º</th><th>Orbs</th></tr>${r.team.map(u => { const p = bestPath(u, u.own.form); return `<tr><td>${esc(u.name)}</td><td>${HIPO[p.order[0]]}</td><td>${HIPO[p.order[1]]}</td><td>${p.stat}</td></tr>` }).join('')}</table></details>
   ${r.danger.length ? `<b>Dano que vais receber no turno 5</b><table><tr><th>Carta</th><th>DEF</th><th>Red.</th><th>Normal</th><th>Super</th></tr>${[...r.rot.flat(), ...r.float].map((y, i) => `<tr><td>${esc(y.u.name)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${dmg(r.danger[i].normal)}</td><td>${dmg(r.danger[i].sup)}</td></tr>`).join('')}</table>` : `<table><tr><th>Carta</th><th>DEF t1</th><th>DEF t5</th><th>Red.</th><th>ATK t5</th></tr>${[...r.rot.flat(), ...r.float].map(y => `<tr><td>${esc(y.u.name)}</td><td>${num(y.first.def)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${num(y.fifth.atk)}</td></tr>`).join('')}</table>`}
   ${boss ? `<p class="dim">Melhor turno: ${num(r.burst)} de dano. O boss mais resistente tem ${num(boss.hp)} de HP${r.burst >= boss.hp ? ', por isso dá para one shot.' : '.'}</p>` : ''}
   <h3>Support Memories</h3>${noMem ? '<p class="dim">Não são permitidas nesta fase.</p>' : mem.length ? mem.map(({ m, share }) => `<p><b>${esc(m.name)}</b> <span class="dim">${esc(m.film ?? '')} · serve a ${Math.round(share * 100)}% da equipa</span><br>${esc(tr(m.d))}</p>`).join('') : '<p class="dim">Nenhuma ajuda esta equipa de forma clara.</p>'}

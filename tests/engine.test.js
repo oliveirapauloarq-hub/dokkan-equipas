@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, unit, build, simulate, forms } from '../js/engine.js'
+import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, unit, build, simulate, forms, potential } from '../js/engine.js'
 import { parseCard } from '../scripts/fyi.mjs'
 
 const read = n => JSON.parse(fs.readFileSync(new URL(`../data/${n}.json`, import.meta.url), 'utf8'))
@@ -52,4 +52,12 @@ test('tradução: correta, com nomes intactos, e sem estropiar o que não conhec
   const { pt } = await import('../js/pt.js')
   assert.equal(pt('*Per "Movie Bosses" Category ally on the team*\n- ATK & DEF 40%↑ (up to 120%)'), '*Por cada aliado da categoria "Movie Bosses" na equipa*\n- ATK & DEF 40%↑ (até 120%)')
   assert.equal(pt('- Something entirely new with the enemy'), '- Something entirely new with the enemy')
+})
+
+test('potencial: segue a passiva', () => {
+  const c = read('cards').find(x => x.r === 'LR'), p = (pd, sa) => potential(unit({ ...c, eza: null, seza: null, base: { ...c.base, pd, sa: [{ n: 'X', ki: '12', d: sa }] } }, { form: 'base', dupes: 4 }, names)).order[0]
+  assert.equal(p('*Basic effect(s)*\n- ATK & DEF 200%↑', 'Raises ATK & DEF for 99 turns and causes supreme damage to enemy'), 'add')
+  assert.equal(p('*Basic effect(s)*\n- Launches an additional Super Attack', 'Causes supreme damage to enemy'), 'crit')
+  assert.equal(p('*Basic effect(s)*\n- High chance of evading enemy\'s attack\n*For every attack evaded*\n- ATK 20%↑', 'Causes supreme damage to enemy'), 'dodge')
+  assert.notEqual(p('*For every attack received*\n- DEF 20%↑', 'Causes supreme damage to enemy'), 'dodge')
 })

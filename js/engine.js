@@ -365,3 +365,28 @@ function improve(start, units, names, phases, need, enemy) {
   }
   return { ...top, mode: 'win' }
 }
+
+// ---- potencial e skill orbs ----
+// Pontos por regra, a partir da passiva e do super ataque. shortcut: não simula cada caminho; trocar por simulação se as escolhas falharem na prática.
+export function potential(u) {
+  // "Recebido ou esquivado" tanto faz, por isso não pesa para nenhum lado.
+  const s = at(u, 5), pd = (u.f.pd ?? '').toLowerCase().replace(/\*[^*\n]*receiv[^*\n]*(?:evad)[^*\n]*\*/g, ''), sc = { add: 50, crit: 48, dodge: 20 }, why = []
+  const rule = (ok, k, n, text) => { if (ok) { sc[k] += n; why.push([k, n, text]) } }
+  const stacks = u.sa.turns >= 3 && (u.sa.atk || u.sa.def)
+  rule(stacks, 'add', 30, 'cada super ataque acumula ATK ou DEF durante vários turnos')
+  rule(!stacks && u.sa.def, 'add', 8, 'cada super ataque sobe a DEF no próprio turno')
+  rule(/(?:for every|per|with each|for each) (?:super )?attack (?:performed|launched)|(?:super )?attacks? performed/.test(pd), 'add', 15, 'a passiva cresce com os ataques que faz')
+  rule(s.extra >= 100, 'crit', 12, 'já lança ataques adicionais, e o crítico aumenta todos eles')
+  rule(s.crit >= 70, 'crit', -40, 'a passiva já lhe dá quase sempre crítico')
+  rule(s.crit >= 30 && s.crit < 70, 'crit', 6, 'soma-se à hipótese de crítico da passiva')
+  rule(/critical hit(?:s)? (?:performed|landed)|perform(?:s|ing)? a critical hit in battle/.test(pd), 'crit', 15, 'a passiva cresce com os críticos')
+  rule(/effective against all types/.test(pd), 'crit', -10, 'os ataques já são eficazes contra todos os tipos')
+  rule(/attacks? evaded|evad(?:es|ing) (?:an |the |enem)[^\n]*\*|after evading/.test(pd), 'dodge', 35, 'a passiva ganha efeitos quando esquiva')
+  rule(s.dodge >= 30 && s.dodge < 80, 'dodge', 18, 'soma-se à esquiva da passiva')
+  rule(s.dodge >= 80, 'dodge', -20, 'a passiva já lhe dá quase sempre esquiva')
+  rule(/attacks? received|receiv(?:es|ing) an attack|when attacked/.test(pd), 'dodge', -30, 'a passiva ganha força ao ser atingida, e esquivar atrasa isso')
+  const order = Object.keys(sc).sort((a, b) => sc[b] - sc[a])
+  const wall = s.dr >= 30 || s.guard >= 60 || (u.sa.def && stacks)
+  // Só explica o que levou a esta ordem: razões a favor do 1.º e contra os outros.
+  return { order, why: why.filter(([k, n]) => k === order[0] ? n > 0 : n < 0).map(w => w[2]), stat: wall || order[0] === 'dodge' ? 'DEF' : 'ATK' }
+}
