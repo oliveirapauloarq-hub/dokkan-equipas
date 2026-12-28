@@ -1,6 +1,9 @@
-// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|extra] (sem argumento: tudo)
+// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|extra|retratos] (sem argumento: tudo)
 import fs from 'node:fs'
 import { get, props, parseCard } from './fyi.mjs'
+
+import { png } from './png.mjs'
+import { fingerprint } from '../js/retratos.js'
 
 const file = n => new URL(`../data/${n}.json`, import.meta.url)
 const load = (n, d) => fs.existsSync(file(n)) ? JSON.parse(fs.readFileSync(file(n), 'utf8')) : d
@@ -104,7 +107,23 @@ async function extra() {
   console.log(`memories: ${mem.length}, banners: ${sum.length}, notícias: ${news.length}`)
 }
 
-const jobs = { cards, events, zbattles, missions, extra }, only = process.argv.slice(2)
+// Impressões digitais dos retratos, para a app reconhecer as cartas num print da box. Só descarrega os que faltam.
+async function retratos() {
+  const old = load('retratos', { ids: [], none: [], px: '' }), had = new Set([...old.ids, ...old.none])
+  const want = new Set(load('cards', []).flatMap(c => [c.img, ...(c.path ?? []).flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => Math.floor(m[1] / 10) * 10))]))
+  const ids = [...old.ids], none = [...old.none], px = [Buffer.from(old.px, 'base64')]
+  for (const id of want) {
+    if (had.has(id)) continue
+    const res = await fetch(`https://cdn.dokkan.fyi/assets/en/character/thumb/card_${id}_thumb/card_${id}_thumb.png`, { signal: AbortSignal.timeout(30000) })
+    if (res.status === 404 || res.status === 403) { none.push(id); continue }
+    if (!res.ok) throw new Error(`retrato ${id}: ${res.status}`)
+    px.push(fingerprint(png(Buffer.from(await res.arrayBuffer())).d)); ids.push(id)
+  }
+  save('retratos', { ids, none, px: Buffer.concat(px).toString('base64') })
+  console.log(`retratos: ${ids.length} (${ids.length - old.ids.length} novos)`)
+}
+
+const jobs = { cards, events, zbattles, missions, extra, retratos }, only = process.argv.slice(2)
 for (const [name, job] of Object.entries(jobs)) {
   if (only.length && !only.includes(name)) continue
   // Uma fonte com erro não pode estragar nem parar as restantes: os dados anteriores ficam.

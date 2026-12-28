@@ -61,3 +61,15 @@ test('potencial: segue a passiva', () => {
   assert.equal(p('*Basic effect(s)*\n- High chance of evading enemy\'s attack\n*For every attack evaded*\n- ATK 20%↑', 'Causes supreme damage to enemy'), 'dodge')
   assert.notEqual(p('*For every attack received*\n- DEF 20%↑', 'Causes supreme damage to enemy'), 'dodge')
 })
+test('retratos: reconhece uma carta num print sintético, mesmo escurecida, e rejeita o vazio', async () => {
+  const { findRows, readCell, WIDTH, COLS, LINES, STEP, X0, Y0 } = await import('../js/retratos.js')
+  const d = read('retratos'), all = new Uint8Array(Buffer.from(d.px, 'base64')), size = COLS * LINES * 3, count = 300, px = all.subarray(0, count * size)
+  assert.equal(all.length, d.ids.length * size)
+  const im = { width: WIDTH, height: 2410, data: new Uint8Array(WIDTH * 2410 * 4) }, y0 = 502
+  const draw = (id, row, col, light) => { for (let i = 0; i < COLS * LINES; i++) { const X = Math.round(-1 + col * 217.7 + (X0 + (i % COLS) * STEP) * 0.845), Y = Math.round(y0 + row * 252.8 + (Y0 + Math.floor(i / COLS) * STEP) * 0.845); for (let y = -4; y < 5; y++) for (let x = -4; x < 5; x++) for (let c = 0; c < 3; c++) im.data[((Y + y) * WIDTH + X + x) * 4 + c] = px[(id * COLS * LINES + i) * 3 + c] * light } }
+  for (let k = 0; k < 24; k++) draw(k * 11, Math.floor(k / 5), k % 5, k === 7 ? 0.45 : 1)
+  const y = findRows(im, px, count)
+  assert.ok(Math.abs(y - y0) <= 6)
+  const a = readCell(im, px, count, y, 1, 2), b = readCell(im, px, count, y, 0, 3), none = readCell(im, px, count, y, 4, 4)
+  assert.equal(a.i, 77); assert.ok(a.light < 0.7); assert.equal(b.i, 33); assert.ok(b.light > 0.7); assert.ok(none.like < 0.6)
+})

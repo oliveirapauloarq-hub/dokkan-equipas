@@ -1,0 +1,6 @@
+// Leitor mínimo de PNG (8 bits, sem entrelaçado), para não precisar de dependências.
+import zlib from 'node:zlib'
+export function png(b){let p=8,w,h,d,c,il,pal,trn;const id=[];while(p<b.length){const l=b.readUInt32BE(p),t=b.toString('latin1',p+4,p+8),x=b.subarray(p+8,p+8+l);if(t==='IHDR'){w=x.readUInt32BE(0);h=x.readUInt32BE(4);d=x[8];c=x[9];il=x[12]}else if(t==='PLTE')pal=x;else if(t==='tRNS')trn=x;else if(t==='IDAT')id.push(x);p+=12+l}
+if(d!==8||il)throw Error('formato '+d+' '+c+' '+il);const n={0:1,2:3,3:1,4:2,6:4}[c],r=zlib.inflateSync(Buffer.concat(id)),s=w*n,o=Buffer.alloc(s*h)
+for(let y=0;y<h;y++){const ft=r[y*(s+1)];for(let i=0;i<s;i++){const v=r[y*(s+1)+1+i],a=i>=n?o[y*s+i-n]:0,u=y?o[(y-1)*s+i]:0,q=y&&i>=n?o[(y-1)*s+i-n]:0;let e=0;if(ft===1)e=a;else if(ft===2)e=u;else if(ft===3)e=(a+u)>>1;else if(ft===4){const z=a+u-q,A=Math.abs(z-a),B=Math.abs(z-u),C=Math.abs(z-q);e=A<=B&&A<=C?a:B<=C?u:q}o[y*s+i]=v+e}}
+const R=new Uint8Array(w*h*4);for(let i=0;i<w*h;i++){if(c===6)R.set(o.subarray(i*4,i*4+4),i*4);else if(c===2){R.set(o.subarray(i*3,i*3+3),i*4);R[i*4+3]=255}else if(c===3){const k=o[i];R.set(pal.subarray(k*3,k*3+3),i*4);R[i*4+3]=trn&&k<trn.length?trn[k]:255}else throw Error('cor '+c)}return{w,h,d:R}}

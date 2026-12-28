@@ -1,4 +1,5 @@
 import { pt } from './pt.js'
+import { findRows, readCell, WIDTH } from './retratos.js'
 import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential } from './engine.js'
 
 const $ = s => document.querySelector(s), view = $('#view')
@@ -36,6 +37,7 @@ function cartas() {
   const cats = [...names.cats].sort((a, b) => a[1].localeCompare(b[1]))
   const sel = (k, label, list) => `<select data-f="${k}" aria-label="${label}"><option value="">${label}</option>${list.map(([v, n]) => `<option value="${esc(v)}" ${filter[k] == v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
   view.innerHTML = `<div class="bar"><input data-f="q" type="search" placeholder="Procurar por nome ou título" aria-label="Procurar" value="${esc(filter.q)}">${sel('ty', 'Tipo', ['AGL', 'TEQ', 'INT', 'STR', 'PHY'].map(x => [x, x]))}${sel('r', 'Raridade', Object.keys(ORDER).map(x => [x, x]))}${sel('own', 'Todas', [['1', 'Tenho'], ['0', 'Não tenho']])}${sel('cat', 'Categoria', cats)}</div>
+  <button class="main" id="read">📷 Ler prints da minha box</button><input id="shots" type="file" accept="image/*" multiple hidden>
   <p class="dim">Toca numa carta para a marcar. Mantém o dedo em cima para ver os detalhes. A seta ⬆ indica as que ainda tens por evoluir ou treinar.</p><div id="list"></div><details><summary>Guardar ou repor a minha box</summary><div class="bar"><button id="exp">Guardar cópia</button><button id="imp">Repor cópia</button><input id="file" type="file" accept=".json" hidden></div></details>`
   let shown = 120
   const draw = () => {
@@ -57,6 +59,8 @@ function cartas() {
     if (own[c.id]) delete own[c.id]; else own[c.id] = { form: 'base', dupes: 0 }
     saveOwn(); b.classList.toggle('off', !own[c.id]); b.setAttribute('aria-pressed', !!own[c.id])
   })
+  $('#read').onclick = () => $('#shots').click()
+  $('#shots').onchange = e => { if (e.target.files.length) readShots([...e.target.files]) }
   $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(own)], { type: 'application/json' })); a.download = 'dokkan-box.json'; a.click(); URL.revokeObjectURL(a.href) }
   $('#imp').onclick = () => $('#file').click()
   $('#file').onchange = async e => {
@@ -67,6 +71,54 @@ function cartas() {
     } catch { alert('Este ficheiro não é uma cópia da box. A tua box não foi alterada.') }
   }
   draw()
+}
+
+// Reconhece as cartas nos prints e pede confirmação antes de mexer na box.
+async function readShots(files) {
+  const pause = () => new Promise(r => setTimeout(r)), found = new Map(), odd = []
+  view.innerHTML = '<p class="empty" id="step" role="status">A preparar…</p>'
+  const step = $('#step'), data = await fetch('data/retratos.json').then(r => r.ok ? r.json() : null).catch(() => null)
+  if (!data) { step.textContent = 'Não consegui carregar os retratos. Verifica a internet e tenta outra vez.'; return }
+  const px = Uint8Array.from(atob(data.px), c => c.charCodeAt(0)), count = data.ids.length, who = new Map()
+  for (const c of db.cards) for (const [i, final] of [[c.img, true], ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => [Math.floor(m[1] / 10) * 10, false]))]) if (!who.has(i) || final) who.set(i, { c, final })
+  for (const [n, f] of files.entries()) {
+    let im
+    try {
+      const b = await createImageBitmap(f), cv = document.createElement('canvas')
+      cv.width = WIDTH; cv.height = Math.round(b.height * WIDTH / b.width)
+      const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0, cv.width, cv.height)
+      im = g.getImageData(0, 0, cv.width, cv.height)
+    } catch { odd.push(`${f.name}: não consegui abrir a imagem`); continue }
+    step.textContent = `A ler o print ${n + 1} de ${files.length}…`; await pause()
+    const y0 = findRows(im, px, count)
+    let good = 0
+    for (let k = 0; k < 25; k++) {
+      const r = readCell(im, px, count, y0, Math.floor(k / 5), k % 5), hit = who.get(data.ids[r.i])
+      if (k % 5 === 4) { step.textContent = `Print ${n + 1} de ${files.length} · ${found.size} cartas encontradas`; await pause() }
+      if (!step.isConnected) return
+      if (r.like < 0.6 || r.gap < 0.12 || !hit) continue
+      good++
+      // Escurecida na lista de treino e já na forma final: está no nível máximo.
+      const ready = hit.final && r.light < 0.7, was = found.get(hit.c.id)
+      found.set(hit.c.id, { c: hit.c, ready: ready || !!was?.ready, final: hit.final || !!was?.final })
+    }
+    if (good < 5) odd.push(`${f.name}: só reconheci ${good} cartas`)
+  }
+  const all = [...found.values()], fresh = all.filter(x => !own[x.c.id]), up = all.filter(x => x.ready && own[x.c.id]?.todo), ask = all.filter(x => x.final && !x.ready && (!own[x.c.id] || own[x.c.id].todo))
+  const box = (x, on) => `<label class="unit">${pic(x.c)}<span>${esc(x.c.name)}</span><input type="checkbox" value="${x.c.id}" ${on ? 'checked' : ''}></label>`
+  view.innerHTML = `<h2>${all.length} cartas reconhecidas</h2><p>${fresh.length} são novas na ${esc(current().name)} e ${all.length - fresh.length} já lá estavam. Nada é apagado.</p>
+    ${odd.length ? `<div class="box"><b>Prints com problemas</b>${odd.map(o => `<div class="dim">${esc(o)}</div>`).join('')}<div class="dim">Usa prints inteiros do ecrã Character Growth, no separador Training.</div></div>` : ''}
+    ${ask.length ? `<h3>Quais destas já estão treinadas?</h3><p class="dim">Já estão na forma final, mas o nível não se lê no print. As que não marcares ficam fora das equipas.</p><div class="grid" id="ask">${ask.map(x => box(x)).join('')}</div>` : ''}
+    ${fresh.length ? `<h3>Cartas novas</h3><p class="dim">Tira o visto às que estiverem erradas.</p><div class="grid" id="new">${fresh.map(x => box(x, true)).join('')}</div>` : ''}
+    <p>${all.length ? `<button class="main" id="keep">Guardar na ${esc(current().name)}</button>` : ''}</p><p><button id="drop">Cancelar</button></p>`
+  scrollTo(0, 0)
+  $('#drop').onclick = cartas
+  if (all.length) $('#keep').onclick = () => {
+    const ids = q => new Set([...view.querySelectorAll(q)].map(e => +e.value)), wrong = ids('#new input:not(:checked)'), trained = ids('#ask input:checked')
+    for (const x of fresh) if (!wrong.has(x.c.id)) own[x.c.id] = { form: 'base', dupes: 0, ...(x.ready || trained.has(x.c.id) ? {} : { todo: true }) }
+    for (const x of [...up, ...ask]) if (own[x.c.id] && (x.ready || trained.has(x.c.id))) delete own[x.c.id].todo
+    saveOwn(); cartas()
+  }
 }
 
 const HIPO = { add: 'Ataque adicional', crit: 'Crítico', dodge: 'Esquiva' }
