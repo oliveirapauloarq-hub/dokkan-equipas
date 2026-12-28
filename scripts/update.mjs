@@ -1,0 +1,113 @@
+// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|extra] (sem argumento: tudo)
+import fs from 'node:fs'
+import { get, props, parseCard } from './fyi.mjs'
+
+const file = n => new URL(`../data/${n}.json`, import.meta.url)
+const load = (n, d) => fs.existsSync(file(n)) ? JSON.parse(fs.readFileSync(file(n), 'utf8')) : d
+const save = (n, v) => { const t = file(n + '.tmp'); fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, file(n)) }
+const flat = s => (s ?? '').replace(/<br ?\/?>/g, ' ').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\s*\n\s*/g, ' ').replace(/ {2,}/g, ' ').trim()
+const now = Date.now()
+const REVIEW = 60 // cartas antigas revistas por execução, para apanhar correções da fonte
+
+async function pages(path, key) {
+  const all = []
+  for (let p = 1; ; p++) {
+    const box = (await props(`${path}?page=${p}`))[key]
+    all.push(...box.data)
+    if (!box.data.length || (box.meta?.last_page && p >= box.meta.last_page)) return all
+  }
+}
+
+async function cards() {
+  const old = new Map(load('cards', []).map(c => [c.id, c])), first = await props('characters')
+  const list = await pages('characters', 'characters')
+  if (list.length < old.size * 0.9) throw new Error(`listagem incompleta: ${list.length} cartas, antes ${old.size}`)
+  const version = c => [c.release_dates.latest, c.has_eza, c.has_seza].join()
+  const review = new Set([...old.values()].sort((a, b) => a.seen - b.seen).slice(0, REVIEW).map(c => c.id))
+  const out = []
+  let n = 0
+  for (const c of list) {
+    const prev = old.get(c.id)
+    if (prev && prev.v === version(c) && !review.has(c.id)) { out.push(prev); continue }
+    const md = await get(`characters/${c.id}.md`)
+    if (!md) { if (prev) out.push(prev); continue }
+    out.push({
+      id: c.id, name: flat(c.name), cid: c.character_id, same: c.canonical_id, r: c.rarity_text, ty: c.type_text, cl: c.awakening_type_text, cost: c.cost,
+      img: c.thumbnail_id, st: c.stats, ki: c.ki_multipliers, hp: c.hidden_potential && [c.hidden_potential.hp, c.hidden_potential.atk, c.hidden_potential.def],
+      links: c.link_skill_ids, free: c.is_freely_obtainable, rel: c.release_dates, v: version(c), seen: now, ...parseCard(md),
+    })
+    if (++n % 100 === 0) { console.log(`cartas lidas: ${n}`); const done = new Set(out.map(x => x.id)); save('cards', [...out, ...[...old.values()].filter(x => !done.has(x.id))]) }
+  }
+  save('cards', out)
+  save('names', { links: first.link_skills.map(l => [l.id, l.name, flat(l.description)]), cats: first.categories.map(c => [c.id, c.name]) })
+  console.log(`cartas: ${out.length} (${n} lidas de novo)`)
+}
+
+const enemy = e => ({
+  b: e.battle, n: e.character.name, ty: e.character.type_text, cl: e.character.awakening_type_text, img: e.character.thumbnail_id, hp: e.hp, atk: e.atk, def: e.def, hits: e.turn_attacks, sup: Math.max(0, ...(e.ai ?? []).flat().filter(a => a.action_type === 'Super Attack').map(a => a.max_per_turn)),
+  sa: Math.max(0, ...(e.character.super_attacks ?? []).map(s => s.atk_multiplier + s.atk_multiplier_level_bonus * (s.level ?? 0))),
+  sk: (e.skills ?? []).map(s => [s.type, s.name, (s.values ?? [])[0] ?? null, s.description]),
+})
+
+async function events() {
+  const old = new Map(load('events', []).flatMap(a => a.quests).map(q => [q.id, q])), areas = await pages('stages/events', 'areas'), out = []
+  let n = 0
+  for (const a of areas) {
+    const quests = []
+    for (const q of a.quests) {
+      const id = q.stages.at(-1)?.id
+      if (!id) continue
+      if (old.has(q.id) && old.get(q.id).stage === id) { quests.push(old.get(q.id)); continue }
+      const page = await props(`stages/${id}`), s = page?.stage
+      if (!s) continue
+      quests.push({ id: q.id, stage: id, name: flat(q.name), diff: s.difficulty, start: q.start_date, req: (page.restrictions ?? []).map(r => [flat(r.description), r.categories.map(c => c.id)]), bonus: (s.quest.category_bonuses ?? []).map(b => b.category?.id ?? b.id), enemies: s.enemies.map(enemy) })
+      if (++n % 50 === 0) console.log(`fases lidas: ${n}`)
+    }
+    if (quests.length) out.push({ id: a.id, name: flat(a.name), img: a.images?.banner, quests })
+    if (n) { const done = new Set(out.map(x => x.id)); save('events', [...out, ...load('events', []).filter(x => !done.has(x.id))]) }
+  }
+  save('events', out)
+  console.log(`eventos: ${out.length} (${n} fases novas)`)
+}
+
+async function zbattles() {
+  const old = new Map(load('zbattles', []).map(z => [z.id, z])), xml = await get('sitemap.xml')
+  const map = await get(xml.match(/https:\/\/dokkan\.fyi\/(\S*sitemap-z-battles\.xml)/)[1])
+  const out = []
+  for (const id of [...new Set([...map.matchAll(/z-battles\/(\d+)</g)].map(m => +m[1]))]) {
+    if (old.get(id)?.seen > now - 14 * 864e5) { out.push(old.get(id)); continue }
+    const p = await props(`z-battles/${id}`)
+    if (!p) continue
+    const last = l => { const x = l?.at(-1); return x && enemy({ battle: x.level, character: x.enemy_card, hp: x.hp, atk: x.atk, def: x.def, skills: x.skills }) }
+    out.push({ id, name: p.stage.name, nick: p.stage.nickname, img: p.stage.images?.banner, super: p.stage.has_super, enemy: last(p.levels), ...(p.superLevels && { senemy: last(p.superLevels) }), good: (p.stage.beneficial_items ?? []).map(b => [b.label, b.categories.map(c => c.id), b.link_skills.map(l => l.id)]), for: (p.stage.eza_characters ?? []).map(c => c.id), seen: now })
+  }
+  save('zbattles', out)
+  console.log(`Z-Battles: ${out.length}`)
+}
+
+async function missions() {
+  const out = []
+  for (const c of await pages('missions', 'categories')) {
+    if (!c.is_indefinite && new Date(c.ends_at.replace(' ', 'T') + 'Z') < now) continue
+    const m = (await props(`missions/${c.id}`))?.category
+    if (m) out.push({ id: c.id, img: m.img, ends: c.is_indefinite ? null : c.ends_at, campaign: m.campaign?.name ?? m.campaign?.title ?? null, list: m.missions.map(x => ({ id: x.id, n: flat(x.name), d: flat(x.description), ch: x.characters.map(y => y.id), rw: x.rewards.map(r => [r.item?.name ?? r.item?.type ?? r.item_type, r.quantity]) })) })
+  }
+  save('missions', out)
+  console.log(`grupos de missões ativos: ${out.length}`)
+}
+
+async function extra() {
+  const mem = (await pages('support-memories', 'supportMemories')).map(m => ({ id: m.id, name: m.name, d: flat(m.description), film: m.support_film?.name, all: m.lasts_entire_battle, fx: (m.effects ?? []).map(e => [e.type, e.values, e.turns, e.calculation]) }))
+  const sum = (await pages('summons', 'summons')).map(s => ({ id: s.id, name: flat(s.name), d: flat(s.description_text), from: s.starts_at, to: s.ends_at, img: s.banner }))
+  const news = (await props('news')).announcements.data.map(x => ({ id: x.id, t: flat(x.title), at: x.start_at, tab: x.tab, img: x.banner }))
+  save('extra', { mem, sum, news })
+  console.log(`memories: ${mem.length}, banners: ${sum.length}, notícias: ${news.length}`)
+}
+
+const jobs = { cards, events, zbattles, missions, extra }, only = process.argv.slice(2)
+for (const [name, job] of Object.entries(jobs)) {
+  if (only.length && !only.includes(name)) continue
+  // Uma fonte com erro não pode estragar nem parar as restantes: os dados anteriores ficam.
+  try { await job() } catch (e) { console.error(`ERRO em ${name}: ${e.message}`); process.exitCode = 1 }
+}
+save('meta', { at: new Date().toISOString() })

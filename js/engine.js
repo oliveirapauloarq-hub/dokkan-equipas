@@ -1,0 +1,367 @@
+// Motor de equipas. Os valores são estimativas feitas a partir do texto das cartas, não uma simulação do combate.
+const TYPES = ['AGL', 'TEQ', 'INT', 'STR', 'PHY']
+const CHANCE = { great: 70, high: 50, medium: 30, rare: 20, low: 15 }
+const DAMAGE = [['super-ultimate', 700], ['super-intense', 700], ['ultimate', 550], ['mega-colossal', 570], ['colossal', 425], ['immense', 505], ['supreme', 430], ['extreme', 355], ['mass', 355], ['huge', 280], ['destructive', 280], ['', 200]]
+
+const quoted = s => [...s.matchAll(/"([^"]+)"/g)].map(m => m[1])
+
+// ---- líder ----
+function target(text) {
+  const t = { cats: quoted(text), types: TYPES.filter(x => new RegExp(`\\b${x}\\b`).test(text)), cls: ['Super', 'Extreme'].filter(x => new RegExp(`\\b${x}\\b(?! Attack)`).test(text)), all: /All Types|All allies/i.test(text) }
+  return t.cats.length || t.types.length || t.cls.length || t.all ? t : null
+}
+const hits = (t, c) => t.all || c.catNames.some(x => t.cats.includes(x)) || (t.types.length ? t.types.includes(c.ty) && (!t.cls.length || t.cls.includes(c.cl)) : t.cls.includes(c.cl))
+
+export function parseLeader(text = '') {
+  const out = [], re = /((?:HP|ATK|DEF)(?:(?:, | & | and )(?:HP|ATK|DEF))*) \+(\d+)(%?)/g
+  let from = 0, current = null
+  for (const m of text.matchAll(re)) {
+    const before = text.slice(from, m.index), plus = /plus an additional/.test(before)
+    from = m.index + m[0].length
+    const rest = text.slice(from), next = rest.search(/(?:HP|ATK|DEF)\b[^"]*? \+\d/)
+    const after = next < 0 ? rest : rest.slice(0, next)
+    const t = plus ? target(after.match(/for characters who[^;]*?Categor(?:y|ies)|for [^,;]*(?:Type|Class)[^,;]*/)?.[0] ?? '') ?? current : target(before) ?? current
+    if (!plus && t) current = t
+    if (t && m[3]) out.push({ t, plus, base: plus ? current : null, hp: /HP/.test(m[1]) ? +m[2] : 0, atk: /ATK/.test(m[1]) ? +m[2] : 0, def: /DEF/.test(m[1]) ? +m[2] : 0 })
+  }
+  return out
+}
+
+export function boost(leader, c) {
+  const best = { hp: 0, atk: 0, def: 0 }, add = { hp: 0, atk: 0, def: 0 }
+  for (const r of leader) if (hits(r.t, c) && (!r.base || hits(r.base, c))) for (const k in best) r.plus ? add[k] += r[k] : best[k] = Math.max(best[k], r[k])
+  return { hp: best.hp + add.hp, atk: best.atk + add.atk, def: best.def + add.def }
+}
+
+// ---- passiva ----
+function when(h) {
+  const c = { w: 1, from: 1, to: 99, cats: [], need: 0, every: false }
+  if (!h || /^Basic effect/i.test(h)) return c
+  let m
+  if ((m = h.match(/(?:from|after) the (\d+)(?:st|nd|rd|th) turn/i))) c.from = +m[1]
+  if ((m = h.match(/for (\d+) turns? from/i))) c.to = +m[1]
+  if ((m = h.match(/(?:until|up to|within) the (\d+)(?:st|nd|rd|th) turn/i))) c.to = +m[1]
+  c.every = /^(?:for every|per |with each|for each)/i.test(h)
+  if ((m = h.match(/HP is (\d+)% or (more|less)/i))) c.w *= m[2] === 'more' ? (+m[1] > 80 ? 0.5 : 0.85) : (+m[1] >= 80 ? 0.5 : 0.1)
+  if (/Ki Spheres? obtained/i.test(h)) c.w *= 0.7
+  if (/Active Skill|reviv|K\.?O|final blow|standby/i.test(h)) c.w *= 0.3
+  if (/enem(?:y|ies)/i.test(h) && !/attacked enemy|enemy's attack/i.test(h)) c.w *= 0.6
+  if (/\d(?:st|nd|rd) attacker/i.test(h)) c.w *= 0.6
+  if (/all(?:y|ies)|team/i.test(h) && quoted(h).length) {
+    c.cats = quoted(h); c.all = /all allies/i.test(h)
+    c.need = c.all ? 6 : +(h.match(/(\d+) or more/)?.[1] ?? 1)
+    if (/same turn/i.test(h)) c.w *= 0.8
+  }
+  return c
+}
+
+export function parsePassive(text = '') {
+  const fx = []
+  let cond = when('')
+  for (const raw of text.replace(/\n+(?![-*\n])/g, ' ').split('\n')) {
+    const line = raw.trim()
+    if (/^\*[^*].*\*$/.test(line)) { cond = when(line.slice(1, -1)); continue }
+    if (!line) continue
+    const forever = line.includes('[∞]'), once = line.includes('[1x]')
+    const cut = line.search(/\b(?:All )?allies'|\ballies' |for allies whose/i), self = cut < 0 ? line : /^(?:- )?(?:\[[^\]]+\] )*(?:All allies|"|Super Class|Extreme Class|[A-Z]{3} Type)/.test(line) ? '' : line.slice(0, cut)
+    const inner = when(line), base = { ...cond, from: Math.max(cond.from, inner.from), turns: +(line.match(/for (\d+) turns/)?.[1] ?? 0), once, forever }
+    const perAlly = line.match(/per (?:"[^"]+"(?: or )?)+ Category ally/i)
+    const push = (k, v, max) => fx.push({ ...base, ...(perAlly && { every: true, cats: quoted(perAlly[0]), need: 0, ally: true }), ...(cond.every && cond.cats.length && { ally: true, need: 0 }), k, v, max: max ? +max : 0 })
+    const scan = (s, pre) => {
+      for (const m of s.matchAll(/((?:ATK|DEF)(?: & DEF)?) (\d+)%([↑↓]?)(?: \(up to (\d+)%\))?/g)) {
+        if (m[3] === '↓' && pre) continue
+        const sign = m[3] === '↓' ? -1 : 1
+        if (/ATK/.test(m[1])) push(pre + 'atk', sign * m[2], m[4])
+        if (/DEF/.test(m[1])) push(pre + 'def', sign * m[2], m[4])
+      }
+      for (const m of s.matchAll(/Damage reduction rate (\d+)%(?:↑)?(?: \(up to (\d+)%\))?/gi)) push(pre + 'dr', +m[1], m[2])
+      for (const [k, re] of [['dodge', 'evading'], ['crit', 'performing a critical hit']]) {
+        const m = s.match(new RegExp(`(?:(great|high|medium|rare|low) )?chance of ${re}[^,]*?(?:(\\d+)%(?:↑)?(?: \\(up to (\\d+)%\\))?|$|,| and )`, 'i'))
+        if (m) push(pre + k, +(m[2] ?? CHANCE[m[1]?.toLowerCase()] ?? 30), m[3])
+      }
+    }
+    scan(self, '')
+    if (self !== line) scan(line, 'team_')
+    if (/^- (?:\[[^\]]+\] )*Performs a critical hit/i.test(line)) push('crit', 100)
+    if (/^- (?:\[[^\]]+\] )*Evades/i.test(line)) push('dodge', 100)
+    if (/Guards all attacks/i.test(line)) push('guard', 100)
+    const extra = line.match(/(?:(\w+) chance of launching|Launches) (an|\d+)? ?additional/i)
+    if (extra) push('extra', extra[1] ? CHANCE[extra[1].toLowerCase()] ?? 40 : 100)
+    if (/Recovers? .*HP|HP recover/i.test(line)) push('heal', Math.min(100, +(line.match(/(\d+)%/)?.[1] ?? 10)))
+    if (/stun|seals?\b|interrupts|(?:enem\w+['’]s?|attacked enemy).*(?:ATK|DEF).*↓|lowers? ATK/i.test(line)) push('control', /stun|seal/i.test(line) ? 40 : 20)
+    const ki = !cut || self ? self.match(/Ki \+(\d+)/) : null
+    if (ki) push('ki', +ki[1])
+  }
+  return fx
+}
+
+export function parseSA(list = []) {
+  let best = { mult: 0 }
+  for (const s of list) {
+    const d = s.d.toLowerCase(), eza = /extreme\)/i.test(s.n), lr = /18/.test(s.ki)
+    const word = DAMAGE.find(([w]) => d.includes(w ? `${w} damage` : 'damage'))
+    if (!word) continue
+    const perma = /raises atk[^.]*?(?!for)/.test(d) && !/for \d+ turns?/.test(d.match(/raises[^.]*?(?=causes|$)/)?.[0] ?? '')
+    const up = k => { const m = d.match(new RegExp(`(massively |greatly )?raises (?:atk & def|${k})`)); return m ? { massively: 100, greatly: 50 }[m[1]?.trim()] ?? 30 : 0 }
+    const turns = +(d.match(/for (\d+) turns?/)?.[1] ?? (perma ? 99 : 1))
+    const x = { mult: word[1] + (eza ? (lr ? 50 : 100) : 0), atk: up('atk'), def: up('def'), turns, control: /stun|seal/.test(d) ? 40 : /lowers? atk|lowers atk/.test(d) ? 20 : 0 }
+    if (x.mult >= best.mult) best = x
+  }
+  return best
+}
+
+// ---- carta pronta a avaliar ----
+const DUPES = { 0: 0.4, 1: 0.55, 2: 0.7, 3: 0.85, 4: 1 }
+export function forms(c) { return ['base', ...(c.eza ? ['eza'] : []), ...(c.seza ? ['seza'] : [])] }
+
+export function unit(c, own, names) {
+  const f = { ...c.base, ...(own.form !== 'base' ? c.eza : null), ...(own.form === 'seza' ? c.seza : null) }
+  const s = k => (own.form !== 'base' && c.st[k].eza) || c.st[k].max, p = DUPES[own.dupes ?? 0]
+  return {
+    ...c, own, f, catNames: c.cats.map(i => names.cats.get(i)), leader: parseLeader(f.leader), fx: parsePassive(f.pd), sa: parseSA(f.sa),
+    hp0: s('hp') + (c.hp?.[0] ?? 0) * p, atk0: s('atk') + (c.hp?.[1] ?? 0) * p, def0: s('def') + (c.hp?.[2] ?? 0) * p,
+    kiMul: Math.max(...Object.values(c.ki ?? { 12: 140 })) / 100,
+  }
+}
+
+// Estado de uma carta no turno t. Uma carta fixa entra de dois em dois turnos.
+export function at(u, t, team, lead = { atk: 200, def: 200, hp: 200 }, link = { atk: 0, def: 0, ki: 0 }, support = { atk: 0, def: 0, dr: 0 }) {
+  const v = { atk: 0, def: 0, dr: 0, dodge: 0, crit: 0, guard: 0, extra: 0, heal: 0, control: u.sa.control ?? 0, ki: 0, team_atk: 0, team_def: 0, team_dr: 0, team_dodge: 0, team_crit: 0 }
+  const seen = Math.ceil(t / 2), others = team ? team.filter(x => x !== u) : null
+  for (const e of u.fx) {
+    if (t < e.from || t > e.to) continue
+    let w = e.w, n = 1
+    if (e.cats.length) {
+      const have = others ? others.filter(x => x.catNames.some(c => e.cats.includes(c))).length : 3
+      if (e.ally) n = have
+      else if (have < e.need) continue
+    }
+    if (e.every && !e.ally) n = e.forever ? seen * 2 : 2
+    else if (e.forever && !e.ally) n = e.max ? seen : 1
+    if (e.once && !e.forever && e.turns && t > e.from + e.turns) continue
+    const x = Math.min(e.max || (e.every && !e.ally && !e.forever ? e.v * 3 : Infinity), Math.abs(e.v) * n) * Math.sign(e.v) * w
+    v[e.k] = ['guard', 'extra', 'heal', 'control'].includes(e.k) ? Math.max(v[e.k], x) : (v[e.k] ?? 0) + x
+  }
+  const stack = u.sa.turns > 90 ? seen : Math.min(seen, Math.ceil(u.sa.turns / 2)) || 0
+  const cap = (x, m) => Math.max(0, Math.min(m, x))
+  const pct = x => 1 + Math.max(-90, x) / 100
+  const atk = u.atk0 * pct(lead.atk) * pct(v.atk + support.atk) * pct(link.atk) * u.kiMul * (u.sa.mult + (u.sa.atk ?? 0) * stack) / 100
+  const crit = cap(v.crit, 100) / 100
+  return {
+    def: u.def0 * pct(lead.def) * pct(v.def + support.def) * pct(link.def) * (1 + (u.sa.def ?? 0) * stack / 100), atk: atk * (1 + crit * 0.9), peak: atk * (crit > 0.4 ? 1.9 : 1), dmg: atk * (1 + crit * 0.9) * (1 + v.extra / 100 * 0.7),
+    dr: cap(v.dr + support.dr, 90), dodge: cap(v.dodge, 100), crit: crit * 100, guard: v.guard, extra: v.extra, heal: v.heal, control: v.control, ki: v.ki + link.ki, team: { atk: v.team_atk, def: v.team_def, dr: v.team_dr },
+  }
+}
+
+const ADV = { AGL: 'STR', STR: 'PHY', PHY: 'INT', INT: 'TEQ', TEQ: 'AGL' }
+// Dano recebido de um golpe do inimigo.
+export function taken(s, u, e, mult = 1) {
+  const guard = s.guard >= 60, weak = ADV[e.ty] === u.ty, strong = ADV[u.ty] === e.ty
+  const type = guard ? 0.8 : (weak ? 1.25 : strong ? 0.9 : 1) * (e.cl && e.cl !== u.cl ? 1.15 : 1)
+  return Math.max(0, e.atk * mult * type * (1 - s.dr / 100) - s.def) * (guard ? 0.5 : 1)
+}
+
+export const MODES = {
+  win: { n: 'Feita para este evento', i: '🏆', d: 'Cartas trocadas uma a uma até o combate estimado correr o melhor possível.', t: [1, 3, 5, 7], s: s => 0.55 * L(s.wall) + 0.45 * L(s.dmg) },
+  bal: { n: 'Equilibrada', i: '⚖️', d: 'Boa defesa e bom dano. A escolha segura.', t: [1, 3, 5, 7], s: s => 0.55 * L(s.wall) + 0.45 * L(s.dmg) + s.team.atk / 400 + s.team.def / 400 },
+  dr: { n: 'Redução de dano', i: '🛡️', d: 'O máximo de redução de dano nas passivas.', t: [1, 3, 5, 7], s: s => s.dr / 18 + 0.2 * L(s.wall) + s.team.dr / 10 },
+  def: { n: 'Melhor defesa', i: '🧱', d: 'Aguentar ao máximo durante toda a batalha.', t: [1, 3, 5, 7, 9], s: s => L(s.wall) + s.guard / 300 + s.dodge / 300 + s.team.def / 150 },
+  def5: { n: 'Defesa até ao turno 5', i: '⏱️', d: 'Fortes logo à entrada, sem depender de acumular.', t: [1, 1, 2, 3, 5], s: s => L(s.wall) + s.guard / 300 + s.dodge / 300 + s.team.def / 150 },
+  long: { n: 'Batalha longa', i: '⛰️', d: 'Cartas que acumulam e ficam enormes a partir do turno 7.', t: [5, 9, 13, 17], s: s => 0.7 * L(s.wall) + 0.3 * L(s.dmg) },
+  one: { n: 'One shot', i: '💥', d: 'Todo o dano concentrado no melhor turno.', t: [1, 3], s: s => L(s.peak) + s.team.atk / 150 },
+  atk: { n: 'Mais dano', i: '🔥', d: 'Dano alto e constante em todos os turnos.', t: [1, 3, 5, 7], s: s => L(s.dmg) + s.team.atk / 200 },
+  dodge: { n: 'Esquiva', i: '💨', d: 'Evitar os ataques em vez de os aguentar.', t: [1, 3, 5], s: s => s.dodge / 14 + 0.3 * L(s.wall) },
+  heal: { n: 'Cura e sobrevivência', i: '💚', d: 'Recuperar HP sem perder defesa.', t: [1, 3, 5, 7], s: s => Math.min(s.heal, 50) / 12 + 0.5 * L(s.wall) },
+  ctrl: { n: 'Controlo', i: '🔒', d: 'Atordoar, selar e baixar o ataque do inimigo.', t: [1, 3, 5], s: s => s.control / 12 + 0.4 * L(s.wall) },
+  link: { n: 'Links e Ki', i: '🔗', d: 'Super ataques garantidos, com muitos links ativos.', t: [1, 3, 5], link: 4, s: s => 0.3 * L(s.wall) + 0.3 * L(s.dmg) + s.ki / 8 },
+  free: { n: 'Só cartas grátis', i: '🎁', d: 'Apenas cartas que se obtêm sem summons.', t: [1, 3, 5, 7], only: u => u.free, s: s => 0.55 * L(s.wall) + 0.45 * L(s.dmg) },
+}
+const L = x => Math.log2(Math.max(1, x))
+
+const linkFx = d => ({ atk: +(d.match(/ATK(?: & DEF)? \+(\d+)%/)?.[1] ?? 0), def: +(d.match(/DEF \+(\d+)%/)?.[1] ?? 0), ki: +(d.match(/Ki \+(\d+)/)?.[1] ?? 0) })
+export function sharedLinks(a, b, names) {
+  const ids = a.links.filter(i => b.links.includes(i)), sum = { atk: 0, def: 0, ki: 0, ids }
+  for (const i of ids) { const f = linkFx(names.links.get(i)?.[1] ?? ''); sum.atk += f.atk; sum.def += f.def; sum.ki += f.ki }
+  return sum
+}
+
+export function averages(u, mode, team, lead, link, support) {
+  const states = mode.t.map(t => { const s = at(u, t, team, lead, link, support); s.wall = s.def / Math.max(0.1, 1 - s.dr / 100) * (s.guard >= 60 ? 1.6 : 1); return s })
+  return { states, score: states.reduce((a, s) => a + mode.s(s), 0) / states.length }
+}
+
+// need: [{ cats:[nomes], names:[nomes], n }] obriga a ter n cartas que cumpram; only: todas têm de cumprir.
+const meets = (u, r) => r.ids?.includes(u.id) || (r.eza && u.own.form !== 'base') || (r.low && u.r !== 'LR') || (r.both ? r.types.includes(u.ty) && (!r.cls.length || r.cls.includes(u.cl)) : loose(u, r))
+const loose = (u, r) => r.cats.some(c => u.catNames.includes(c)) || r.names.some(n => u.name.includes(n)) || r.types.includes(u.ty) || r.cls.includes(u.cl)
+
+export function build(units, modeKey, names, { enemy, need = [] } = {}) {
+  const mode = MODES[modeKey]
+  let pool = units.filter(u => !mode.only || mode.only(u))
+  const strict = need.filter(r => r.n >= 6)
+  for (const r of strict) pool = pool.filter(u => meets(u, r))
+  if (pool.length < 6) return { error: `Só tens ${pool.length} carta${pool.length === 1 ? '' : 's'} que servem para esta opção. São precisas 6.` }
+  const type = u => enemy ? (ADV[u.ty] === enemy.ty ? 0.35 : ADV[enemy.ty] === u.ty ? -0.35 : 0) : 0
+  const solo = new Map(pool.map(u => [u, averages(u, mode).score + type(u)]))
+  // shortcut: só as 150 melhores para esta opção, mais as que cumprem o pedido; subir se faltarem cartas de nicho.
+  if (pool.length > 150) { pool.sort((a, b) => solo.get(b) - solo.get(a)); pool = pool.filter((u, i) => i < 150 || (i < 400 && need.some(r => meets(u, r)))) }
+  // Todos os líderes são avaliados pelo que dão às 6 melhores cartas que reforçam; só os melhores seguem para a montagem completa.
+  const leads = pool.map(l => {
+    const gain = pool.filter(u => u.same !== l.same).map(u => { const b = boost(l.leader, u); return solo.get(u) + 2.2 * Math.log2((1 + b.atk / 50) * (1 + b.def / 50)) / 2 }).sort((a, b) => b - a).slice(0, 5)
+    return { l, v: gain.reduce((a, b) => a + b, 0) + solo.get(l) }
+  }).sort((a, b) => b.v - a.v).slice(0, 8).map(x => x.l)
+  let best = null
+  for (const l of leads) {
+    const lead = u => { const b = boost(l.leader, u); return { hp: b.hp * 2, atk: b.atk * 2, def: b.def * 2 } }
+    const cache = new Map(pool.map(u => [u, averages(u, mode, null, lead(u)).score + type(u)]))
+    const cand = pool.filter(u => u.same !== l.same).sort((a, b) => cache.get(b) - cache.get(a))
+    const value = team => {
+      let v = 0
+      for (const u of team) v += averages(u, mode, team, lead(u)).score + type(u)
+      const partner = team.map(u => Math.max(...team.filter(x => x !== u).map(x => { const k = sharedLinks(u, x, names); return k.ki * 0.25 + (k.atk + k.def) / 80 })))
+      v += partner.reduce((a, b) => a + b, 0) * (mode.link ?? 1) * 0.5
+      for (const r of need) v -= 100 * Math.max(0, r.n - team.filter(u => meets(u, r)).length)
+      return v
+    }
+    const team = [l], free = u => !team.some(x => x.same === u.same)
+    for (const r of need) for (const u of cand) if (team.length < 6 && team.filter(x => meets(x, r)).length < r.n && meets(u, r) && free(u)) team.push(u)
+    for (const u of cand) if (team.length < 6 && free(u)) team.push(u)
+    if (team.length < 6) continue
+    let v = value(team)
+    const short = cand.slice(0, 30)
+    for (let round = 0, changed = true; changed && round < 3; round++) {
+      changed = false
+      for (let i = 1; i < 6; i++) {
+        for (const u of short) {
+          if (team.some((x, j) => j !== i && x.same === u.same)) continue
+          const next = team.with(i, u), nv = value(next)
+          if (nv > v + 1e-6) { team.splice(0, 6, ...next); v = nv; changed = true }
+        }
+      }
+    }
+    if (!best || v > best.v) best = { v, team: [...team], lead }
+  }
+  if (!best) return { error: 'As tuas cartas não chegam para uma equipa sem personagens repetidas.' }
+  return finish(best, modeKey, names, enemy, need)
+}
+
+function finish(best, modeKey, names, enemy, need) {
+  const missing = need.filter(r => best.team.filter(u => meets(u, r)).length < r.n)
+  return { mode: modeKey, leader: best.team[0], friend: best.team[0], team: best.team, missing, ...rotation(best, MODES[modeKey], names, enemy) }
+}
+
+function rotation({ team, lead }, mode, names, enemy) {
+  const all = [...team, team[0]], pairs = []
+  for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) if (all[i] !== all[j]) { const k = sharedLinks(all[i], all[j], names); pairs.push({ i, j, k, v: k.ki * 2 + (k.atk + k.def) / 10 + averages(all[i], mode, team, lead(all[i])).score + averages(all[j], mode, team, lead(all[j])).score }) }
+  let best = null
+  for (const a of pairs) for (const b of pairs) if (new Set([a.i, a.j, b.i, b.j]).size === 4 && (!best || a.v + b.v > best.v)) best = { v: a.v + b.v, a, b }
+  const used = [best.a.i, best.a.j, best.b.i, best.b.j]
+  const info = (u, link) => { const s = averages(u, mode, team, lead(u), link).states; return { u, s, first: at(u, 1, team, lead(u), link), fifth: at(u, 5, team, lead(u), link) } }
+  const order = p => [info(all[p.i], p.k), info(all[p.j], p.k)].sort((x, y) => tank(y) - tank(x))
+  const tank = x => x.first.def / Math.max(0.1, 1 - x.first.dr / 100)
+  const rot = [order(best.a), order(best.b)], links = [best.a.k.ids, best.b.k.ids], float = all.filter((_, i) => !used.includes(i)).map(u => info(u, { atk: 0, def: 0, ki: 0 }))
+  const hp = all.reduce((a, u) => a + u.hp0 * (1 + lead(u).hp / 100), 0)
+  const turnDmg = r => r.reduce((a, x) => a + Math.max(...x.s.map(s => s.peak)), 0) * 1.4
+  const burst = Math.max(...rot.map(turnDmg)) * (1 - (enemy?.dr ?? 0) / 100)
+  return { leadOf: lead, linkFx: [best.a.k, best.b.k], rot, links, float, hp, burst, kills: enemy ? burst / enemy.hp : null, danger: enemy ? [...rot.flat(), ...float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) : [] }
+}
+
+// Pedidos de uma missão ou fase, tirados do texto em inglês. O amigo nunca conta, tal como no jogo.
+export function requirements(text, names, ids = []) {
+  const out = [], add = (r, n) => out.push({ cats: [], names: [], types: [], cls: [], ids: [], eza: false, n: Math.min(6, n), text, ...r })
+  if (!/on your team|with (?:a team|\d|at least)|team (?:that|of)|need to have/i.test(text)) return out
+  const five = text.match(/all (?:five|5) (Super |Extreme )?Types|characters of 5 Types/i) ?? (TYPES.every(t => text.includes(`${t} Type`)) ? text.match(/(Super |Extreme )?AGL Type/) : null)
+  if (five) for (const t of TYPES) add({ types: [t], cls: five[1] ? [five[1].trim()] : [], both: true }, 1)
+  for (const m of text.matchAll(/(?:(\d+)(?: or more)? )?((?:"[^"]+"(?:, or |, | or | and\/or )?)+) Category/g)) add({ cats: quoted(m[2]).filter(c => names.catSet.has(c)) }, +m[1] || (/only|all (?:characters|members)/i.test(text) ? 6 : 1))
+  for (const m of text.matchAll(/(\d+)(?: or more)? (Super|Extreme) Class/g)) add({ cls: [m[2]] }, +m[1])
+  if (!five) for (const m of text.matchAll(/(\d+)(?: or more)? (Super |Extreme )?(AGL|TEQ|INT|STR|PHY) Type/g)) add({ types: [m[3]], cls: m[2] ? [m[2].trim()] : [], both: true }, +m[1])
+  const eza = text.match(/(\d+|an)(?: or more)? Extreme Z-Awakened/)
+  if (eza) add({ eza: true }, +eza[1] || 1)
+  if (/UR or lower characters/.test(text)) add({ low: true }, 6)
+  if (ids.length && !out.length) add({ ids }, 1)
+  return out.filter(r => r.cats.length || r.types.length || r.cls.length || r.ids.length || r.eza || r.low)
+}
+
+// Cartas proibidas numa fase: "... are not allowed ...: - [Título] Nome - [Título] Nome"
+export const banned = text => /characters are not allowed/i.test(text) ? new Set([...text.matchAll(/- \[(.+?)\] /g)].map(m => m[1])) : null
+
+// Memories por utilidade para a equipa e para a opção escolhida.
+export function memories(list, team, modeKey, names, { ban = false } = {}) {
+  if (ban) return []
+  const want = { bal: ['ATK', 'DEF'], dr: ['Damage reduction', 'reduces damage', 'DEF'], def: ['DEF', 'Damage reduction'], def5: ['DEF', 'Damage reduction'], long: ['DEF', 'ATK'], one: ['ATK', 'critical'], atk: ['ATK', 'critical'], dodge: ['evad', 'DEF'], heal: ['HP', 'DEF'], ctrl: ['stun', 'seal', 'enem', 'DEF'], link: ['Ki', 'ATK'], free: ['ATK', 'DEF'], win: ['DEF', 'ATK'] }[modeKey]
+  return list.map(m => {
+    const cats = quoted(m.d).filter(q => names.catSet.has(q)), types = TYPES.filter(t => new RegExp(`\\b${t}\\b`).test(m.d)), cls = ['Super', 'Extreme'].filter(c => m.d.includes(`${c} Class`))
+    const share = cats.length || types.length || cls.length ? team.filter(u => meets(u, { cats, names: [], types, cls })).length / team.length : 1
+    const kinds = want.reduce((a, k, i) => a + (new RegExp(k, 'i').test(m.d) ? 2 - i * 0.6 : 0), 0)
+    const pct = Math.min(3, +(m.d.match(/\+(\d+)%/)?.[1] ?? 1) / 10)
+    return { m, share, v: /bonus rewards|Rank EXP|Zeni/i.test(m.d) ? 0 : kinds * share * share * (1 + pct) * (m.all ? 1.4 : 1) }
+  }).filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 3)
+}
+
+// Combate estimado: rotações A e B alternadas, um flutuante no 3.º lugar, fases do evento por ordem.
+// shortcut: sem esferas, itens nem mecânicas especiais do boss; rever se as previsões falharem contra combates reais.
+export function simulate(res, phases, limit = Math.max(30, phases.length * 3)) {
+  const max = res.hp, log = [], lead = new Map(), foes = phases.map(e => ({ ...e, left: e.hp, dr: enemyDr(e) }))
+  for (const x of [...res.rot.flat(), ...res.float]) lead.set(x.u, x)
+  let hp = max, low = max, p = 0, t = 0, worst = 0
+  while (p < foes.length && hp > 0 && t < limit) {
+    t++
+    const r = (t - 1) % 2, line = [...res.rot[r], res.float[Math.floor((t - 1) / 2) % res.float.length]]
+    const link = sharedLinksOf(res, r), st = line.map((x, i) => at(x.u, t, res.team, res.leadOf(x.u), i < 2 ? link : undefined))
+    const help = { atk: 0, def: 0, dr: 0 }
+    st.forEach(s => { help.atk += s.team.atk / 2; help.def += s.team.def / 2; help.dr += s.team.dr / 2 })
+    const now = line.map((x, i) => at(x.u, t, res.team, res.leadOf(x.u), i < 2 ? link : undefined, help)), foe = foes[p], hits = Math.max(2, Math.min(9, foe.hits ?? 4))
+    // O 1.º lugar leva metade dos ataques e o super; os outros dividem o resto.
+    const share = [0.5, 0.3, 0.2], sup = superMult(foe), supers = Math.min(hits - 1, foe.sup || 1)
+    let hurt = 0
+    now.forEach((s, i) => {
+      const miss = 1 - s.dodge / 100, normal = taken(s, line[i].u, foe)
+      const big = taken(s, line[i].u, foe, sup) * miss
+      hurt += normal * (hits - supers) * share[i] * miss + big * (i === 0 ? 1 : (supers - 1) * share[i] / 0.5)
+      worst = Math.max(worst, big)
+    })
+    let dealt = 0
+    now.forEach((s, i) => { const u = line[i].u, adv = ADV[u.ty] === foe.ty ? 1.3 : ADV[foe.ty] === u.ty ? 0.9 : 1; dealt += Math.max(0, s.dmg * adv * (1 - foe.dr / 100) - foe.def) })
+    hp = Math.min(max, hp - hurt + max * Math.max(0, ...now.map(s => s.heal)) / 100 * 0.5)
+    low = Math.min(low, hp)
+    log.push({ t, phase: p + 1, foe: foe.n, line: line.map(x => x.u.id), hurt, dealt, hp: Math.max(0, hp) / max })
+    foe.left -= dealt
+    if (foe.left <= 0) p++
+  }
+  const won = p >= foes.length && hp > 0, margin = Math.max(0, low) / max
+  return { won, turns: t, phase: Math.min(p + 1, foes.length), phases: foes.length, margin, worst, log, verdict: won ? (margin >= 0.35 ? 'passa' : 'arriscado') : 'falha', why: won ? null : hp <= 0 ? 'defesa' : 'dano', rank: won ? 2 + margin : p / foes.length }
+}
+// Confirmado na fonte: ATK 1 400 000 com multiplicador 150 dá um super de 3 500 000.
+export const superMult = e => 1 + (e.sa || 150) / 100
+export const enemyDr = e => Math.min(95, Math.max(0, ...(e.sk ?? []).filter(s => /damage reduction/i.test(s[1])).map(s => +s[2] || +(s[3]?.match(/(\d+)%/)?.[1] ?? 0))))
+const sharedLinksOf = (res, r) => res.linkFx[r]
+
+// Todas as opções para um evento, as que passam primeiro.
+export function options(units, names, { phases = [], need = [], ...rest } = {}) {
+  const hard = phases.length ? [...phases].sort((a, b) => b.atk - a.atk)[0] : null, enemy = hard && { ...hard, dr: enemyDr(hard) }
+  const all = Object.keys(MODES).filter(k => k !== 'win').map(k => { const r = build(units, k, names, { ...rest, need, enemy }); return { ...r, mode: k, sim: !r.error && phases.length ? simulate(r, phases) : null } })
+  if (!phases.length) return all
+  const order = (a, b) => (b.sim?.rank ?? -1) - (a.sim?.rank ?? -1), good = all.filter(r => r.sim)
+  if (good.length) all.push(improve(good.sort(order), units, names, phases, need, enemy))
+  return all.sort((a, b) => order(a, b) || (b.mode === 'win') - (a.mode === 'win'))
+}
+
+// Parte das duas melhores equipas e troca cartas enquanto o combate estimado melhorar.
+function improve(start, units, names, phases, need, enemy) {
+  const key = r => r.sim.rank - (r.sim.won ? r.sim.turns / 200 : 0) - r.missing.length * 10
+  const pool = [...new Set(start.flatMap(r => r.team))].slice(0, 30)
+  let top = null
+  for (const first of start.slice(0, 2)) {
+    let cur = { ...first }
+    for (let round = 0, changed = true; changed && round < 2; round++) {
+      changed = false
+      for (let i = 1; i < 6; i++) for (const u of pool) {
+        if (cur.team.some((x, j) => j !== i && x.same === u.same) || cur.team[i] === u) continue
+        const r = finish({ team: cur.team.with(i, u), lead: cur.leadOf }, 'win', names, enemy, need)
+        r.sim = simulate(r, phases)
+        if (key(r) > key(cur) + 1e-6) { cur = r; changed = true }
+      }
+    }
+    if (!top || key(cur) > key(top)) top = cur
+  }
+  return { ...top, mode: 'win' }
+}

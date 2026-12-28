@@ -1,0 +1,214 @@
+import { pt } from './pt.js'
+import { MODES, forms, unit, options, memories, requirements, banned, enemyDr } from './engine.js'
+
+const $ = s => document.querySelector(s), view = $('#view')
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const num = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' mM' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(Math.round(n))
+const FORM = { base: 'Normal', eza: 'EZA', seza: 'Super EZA' }, DUPES = ['55%', '69%', '79%', '90%', '100%'], ORDER = { LR: 0, UR: 1, SSR: 2, SR: 3, R: 4, N: 5 }
+const CDN = 'https://cdn.dokkan.fyi/assets/en/'
+
+// Cada conta do jogo tem a sua box.
+const acc = JSON.parse(localStorage.getItem('contas') ?? 'null') ?? { on: 1, list: [{ id: 1, name: 'Conta 1', own: JSON.parse(localStorage.getItem('own') ?? '{}') }, { id: 2, name: 'Conta 2', own: {} }] }
+const current = () => acc.list.find(a => a.id === acc.on) ?? acc.list[0]
+let own = current().own, english = localStorage.getItem('en') === '1'
+const saveOwn = () => { current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count() }
+const db = {}, filter = { q: '', ty: '', r: '', cat: '', own: '' }
+let names, byId
+
+async function load() {
+  const json = n => fetch(`data/${n}.json`).then(r => r.ok ? r.json() : null).catch(() => null)
+  const [cards, nm, events, zb, missions, extra, meta] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta'].map(json))
+  if (!cards || !nm) { view.innerHTML = '<p class="empty">Não consegui carregar as cartas. Verifica a ligação à internet e abre a app outra vez.</p>'; return }
+  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {} })
+  names = { cats: new Map(nm.cats), links: new Map(nm.links.map(([i, n, d]) => [i, [n, d]])), catSet: new Set(nm.cats.map(c => c[1])) }
+  byId = new Map(cards.map(c => [c.id, c]))
+  count(); route()
+}
+const count = () => { $('#count').textContent = `${current().name} · ${Object.keys(own).length}` }
+
+const pic = c => `<div class="pic" style="--t:var(--${c.ty})">${esc(c.ty)}<img loading="lazy" alt="" src="${CDN}character/thumb/card_${c.img}_thumb/card_${c.img}_thumb.png" onerror="this.remove()"></div>`
+const card = (c, sub = '') => `<a class="unit" href="#/carta/${c.id}"><i class="tag">${esc(sub || c.r)}</i>${pic(c)}<span>${esc(c.name)}</span></a>`
+const banner = p => p ? `<img class="banner" loading="lazy" alt="" src="${p.startsWith('http') ? esc(p) : CDN + esc(p) + (/\.\w+$/.test(p) ? '' : '.png')}" onerror="this.remove()">` : ''
+const tr = s => english ? s ?? '' : pt(s)
+const text = s => esc(tr(s)).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\*(.+)\*$/gm, '<b class="dim">$1</b>')
+
+function cartas() {
+  const cats = [...names.cats].sort((a, b) => a[1].localeCompare(b[1]))
+  const sel = (k, label, list) => `<select data-f="${k}" aria-label="${label}"><option value="">${label}</option>${list.map(([v, n]) => `<option value="${esc(v)}" ${filter[k] == v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+  view.innerHTML = `<div class="bar"><input data-f="q" type="search" placeholder="Procurar por nome ou título" aria-label="Procurar" value="${esc(filter.q)}">${sel('ty', 'Tipo', ['AGL', 'TEQ', 'INT', 'STR', 'PHY'].map(x => [x, x]))}${sel('r', 'Raridade', Object.keys(ORDER).map(x => [x, x]))}${sel('own', 'Todas', [['1', 'Tenho'], ['0', 'Não tenho']])}${sel('cat', 'Categoria', cats)}</div>
+  <p class="dim">Toca numa carta para a marcar. Mantém o dedo em cima para ver os detalhes.</p><div id="list"></div><details><summary>Guardar ou repor a minha box</summary><div class="bar"><button id="exp">Guardar cópia</button><button id="imp">Repor cópia</button><input id="file" type="file" accept=".json" hidden></div></details>`
+  let shown = 120
+  const draw = () => {
+    const q = filter.q.toLowerCase().split(/\s+/).filter(Boolean)
+    const list = db.cards.filter(c => (!filter.ty || c.ty === filter.ty) && (!filter.r || c.r === filter.r) && (!filter.cat || c.cats.includes(+filter.cat)) && (!filter.own || !!own[c.id] === (filter.own === '1')) && q.every(w => (c.name + ' ' + c.title).toLowerCase().includes(w)))
+    $('#list').innerHTML = `<p class="dim">${list.length} cartas</p><div class="grid">${list.slice(0, shown).map(c => `<button class="unit ${own[c.id] ? '' : 'off'}" data-id="${c.id}" aria-pressed="${!!own[c.id]}" aria-label="${esc(`${c.r} ${c.ty} ${c.title} ${c.name}`)}"><i class="tag">${own[c.id] && own[c.id].form !== 'base' ? FORM[own[c.id].form].replace('Super EZA', 'SEZA') : c.r}</i>${pic(c)}<span>${esc(c.name)}</span></button>`).join('')}</div>${list.length > shown ? '<p><button class="main" id="more">Mostrar mais</button></p>' : ''}`
+    $('#more')?.addEventListener('click', () => { shown += 240; draw() })
+  }
+  view.querySelectorAll('[data-f]').forEach(e => e.addEventListener('input', () => { filter[e.dataset.f] = e.value; shown = 120; draw() }))
+  let timer, held
+  const list = $('#list')
+  list.addEventListener('pointerdown', e => { const b = e.target.closest('[data-id]'); held = false; if (b) timer = setTimeout(() => { held = true; location.hash = `#/carta/${b.dataset.id}` }, 500) })
+  for (const x of ['pointerup', 'pointercancel', 'pointerleave', 'pointermove']) list.addEventListener(x, e => { if (x !== 'pointermove' || Math.abs(e.movementY) > 4) clearTimeout(timer) })
+  list.addEventListener('contextmenu', e => e.preventDefault())
+  list.addEventListener('click', e => {
+    const b = e.target.closest('[data-id]')
+    if (!b || held) return
+    const c = byId.get(+b.dataset.id)
+    if (own[c.id]) delete own[c.id]; else own[c.id] = { form: 'base', dupes: 0 }
+    saveOwn(); b.classList.toggle('off', !own[c.id]); b.setAttribute('aria-pressed', !!own[c.id])
+  })
+  $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(own)], { type: 'application/json' })); a.download = 'dokkan-box.json'; a.click(); URL.revokeObjectURL(a.href) }
+  $('#imp').onclick = () => $('#file').click()
+  $('#file').onchange = async e => {
+    try {
+      const x = JSON.parse(await e.target.files[0].text()), ok = Object.entries(x).filter(([i, v]) => byId.has(+i) && FORM[v?.form])
+      if (!ok.length) throw 0
+      if (confirm(`Substituir a tua box atual (${Object.keys(own).length} cartas) pela cópia (${ok.length} cartas)?`)) { own = Object.fromEntries(ok.map(([i, v]) => [i, { form: v.form, dupes: Math.min(4, Math.max(0, +v.dupes || 0)) }])); saveOwn(); draw() }
+    } catch { alert('Este ficheiro não é uma cópia da box. A tua box não foi alterada.') }
+  }
+  draw()
+}
+
+function carta(id) {
+  const c = byId.get(+id)
+  if (!c) return missing()
+  let form = own[id]?.form ?? forms(c).at(-1)
+  const draw = () => {
+    const f = { ...c.base, ...(form !== 'base' ? c.eza : null), ...(form === 'seza' ? c.seza : null) }, s = k => (form !== 'base' && c.st[k].eza) || c.st[k].max
+    view.innerHTML = `<div class="row"><div style="flex:0 0 96px">${pic(c)}</div><div><b>${esc(c.title)}</b><br>${esc(c.name)}<br><span class="dim">${c.r} · ${c.cl} ${c.ty} · custo ${c.cost}</span></div></div>
+    <button class="main" id="own" style="margin:12px 0">${own[id] ? '✓ Tenho esta carta (tocar para retirar)' : 'Marcar como minha'}</button>
+    <div class="seg" role="group" aria-label="Evolução">${forms(c).map(x => `<button data-form="${x}" aria-pressed="${x === form}">${FORM[x]}</button>`).join('')}</div>
+    ${own[id] ? `<div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
+    <table><tr><th>Nível máximo</th><th>HP</th><th>ATK</th><th>DEF</th></tr><tr><td>${FORM[form]}</td><td>${s('hp')}</td><td>${s('atk')}</td><td>${s('def')}</td></tr></table>
+    <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
+    <h3>Passiva: ${esc(f.pn)}</h3><div class="pre">${text(f.pd)}</div>${f.active ? `<h3>Active Skill</h3><div class="pre">${text(f.active)}</div>` : ''}
+    ${Object.entries(c.other ?? {}).map(([k, v]) => `<details><summary>${esc(k)}</summary><div class="pre">${text(v)}</div></details>`).join('')}
+    <h3>Links</h3><div class="chips">${c.links.map(i => `<span title="${esc(names.links.get(i)?.[1])}">${esc(names.links.get(i)?.[0])}</span>`).join('')}</div>
+    <h3>Categorias</h3><div class="chips">${c.cats.map(i => `<span>${esc(names.cats.get(i))}</span>`).join('')}</div>
+    ${c.path.length ? `<h3>Caminho de awakenings</h3><ol>${c.path.map(p => `<li>${esc(p.replace(/ \{\d+\}/, ''))}</li>`).join('')}</ol>` : ''}
+    <p><button id="lang">${english ? 'Ver em português' : 'Ver texto original (inglês)'}</button></p><p class="dim"><a style="color:inherit" href="https://dokkan.fyi/characters/${c.id}">Ver no DOKKAN.FYI</a></p>`
+    $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
+    $('#own').onclick = () => { if (own[id]) delete own[id]; else own[id] = { form, dupes: 0 }; saveOwn(); draw() }
+    view.querySelectorAll('[data-form]').forEach(b => b.onclick = () => { form = b.dataset.form; if (own[id]) { own[id].form = form; saveOwn() } draw() })
+    view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { own[id].dupes = +b.dataset.d; saveOwn(); draw() })
+  }
+  draw()
+}
+
+const zEnemy = z => [z.senemy ?? z.enemy].filter(Boolean)
+function eventos() {
+  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento, fase ou inimigo" aria-label="Procurar evento"></div><a class="box" href="#/equipa/livre/0"><b>Equipa livre</b><div class="dim">As melhores equipas da tua box, sem evento escolhido</div></a><div id="list"></div>`
+  const draw = q => {
+    const ok = s => s.toLowerCase().includes(q)
+    const ev = db.events.map(a => ({ a, qs: a.quests.filter(x => !q || ok(a.name) || ok(x.name) || x.enemies.some(e => ok(e.n))) })).filter(x => x.qs.length)
+    const zb = db.zb.filter(z => !q || ok(z.name) || ok(z.nick ?? ''))
+    $('#list').innerHTML = ev.map(({ a, qs }) => `<details class="box" ${q && ev.length < 6 ? 'open' : ''}><summary>${banner(a.img)}<b>${esc(a.name)}</b> <span class="dim">${qs.length} fase${qs.length > 1 ? 's' : ''}</span></summary>${qs.map(x => `<a class="box" href="#/equipa/fase/${x.id}"><b>${esc(x.name)}</b> <span class="dim">${esc(x.diff)}</span></a>`).join('')}</details>`).join('') +
+      (zb.length ? `<h2>Extreme Z-Battles</h2>${zb.slice(-60).reverse().map(z => `<a class="box" href="#/equipa/z/${z.id}"><b>${esc(z.name)}</b><div class="dim">${esc(z.nick)}</div></a>`).join('')}` : '') || '<p class="empty">Nenhum evento com esse nome.</p>'
+  }
+  $('#q').oninput = e => draw(e.target.value.trim().toLowerCase())
+  draw('')
+}
+
+function context(kind, id) {
+  if (kind === 'livre') return { title: 'Equipa livre', phases: [], rules: [] }
+  if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length } }
+  if (kind === 'z') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: zEnemy(z), rules: [], good: z.good } }
+  const m = db.missions.flatMap(g => g.list).find(x => x.id == id)
+  if (!m) return null
+  const text = m.d || m.n, said = [...text.matchAll(/"([^"]+)"/g)].map(x => x[1].toLowerCase()), n = +(text.match(/Stage (\d+)/)?.[1] ?? 0)
+  const zb = /Extreme Z-Battle/.test(text) && db.zb.find(z => said.includes((z.nick ?? '').toLowerCase())), areas = db.events.filter(a => said.includes(a.name.toLowerCase()))
+  const quests = areas.flatMap(a => a.quests.map(q => ({ a, q }))), one = db.events.flatMap(a => a.quests.map(q => ({ a, q }))).find(x => said.includes(x.q.name.toLowerCase()))
+  const hit = zb ? null : (n && quests.find(x => x.q.id % 1000 === n)) || one || quests.at(-1), phases = zb ? zEnemy(zb) : hit?.q.enemies ?? []
+  return { title: 'Missão', mission: m, phases, rules: [...(hit?.q.req.map(r => r[0]) ?? []), text], stage: zb ? `Extreme Z-Battle: ${zb.name}` : hit && `${hit.a.name}: ${hit.q.name}`, noData: !phases.length, noTeam: !/\b(?:Clear|Win|Defeat|Complete the|KO)\b/i.test(text) || /^Complete all/i.test(text) }
+}
+
+const VERDICT = { passa: '✓ Passa', arriscado: '! Arriscado', falha: '✕ Não passa' }
+async function equipa(kind, id) {
+  const x = context(kind, id)
+  if (!x) return missing()
+  $('#title').textContent = x.title
+  const need = x.rules.flatMap(r => requirements(r, names, x.mission && r === x.rules.at(-1) ? x.mission.ch : [])), out = new Set(x.rules.flatMap(r => [...(banned(r) ?? [])]))
+  const items = x.rules.find(r => /Support Items? are|types of Support Items/i.test(r)), noMem = x.rules.some(r => /Support Memor\w+ (?:are|is|can)(?:not| not)/i.test(r))
+  const boss = [...x.phases].sort((a, b) => b.hp - a.hp)[0]
+  view.innerHTML = `${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
+  ${x.phases.length ? `<div class="box"><b>${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate</b><table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}</div>` : ''}
+  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
+  const units = Object.entries(own).filter(([i]) => byId.has(+i)).map(([i, o]) => unit(byId.get(+i), o, names)).filter(u => !out.has(u.title))
+  const res = $('#res')
+  if (units.length < 6) { res.innerHTML = `<p class="empty">Marca pelo menos 6 cartas na tua box para eu montar equipas. Tens ${units.length} que podem entrar aqui.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>`; return }
+  if (x.noTeam) { res.innerHTML = '<p class="empty">Esta missão não depende da equipa: cumpre-se a jogar, a evoluir ou a usar o que ela pede.</p>'; return }
+  await new Promise(r => setTimeout(r, 30))
+  const list = options(units, names, { phases: x.phases, need })
+  if (!res.isConnected) return
+  const good = list.filter(r => r.sim?.verdict === 'passa').length, risky = list.filter(r => r.sim?.verdict === 'arriscado').length
+  const summary = !x.phases.length ? (x.noData ? 'A fonte não tem os inimigos desta fase, por isso não consigo prever se a equipa passa.' : '')
+    : good ? `${good} das ${list.length} opções devem passar este evento.` : risky ? 'Nenhuma equipa passa com folga. As marcadas como arriscadas podem conseguir.' : 'Com as cartas que marcaste, nenhuma equipa deve passar. Esta é a que chega mais longe.'
+  const line = r => r.sim ? (r.sim.won ? `${r.sim.turns} turnos · HP mínimo ${Math.round(r.sim.margin * 100)}%` : `cai na fase ${r.sim.phase} de ${r.sim.phases} · falta ${r.sim.why}`) : ''
+  res.innerHTML = `<h2>Opções de equipa</h2>${summary ? `<p>${summary}</p>` : ''}${list.map((r, i) => `<details class="box" ${i === 0 && !r.error ? 'open' : ''}><summary class="row"><div><b>${MODES[r.mode].i} ${MODES[r.mode].n}</b><div class="dim">${esc(r.error ?? line(r) ?? '')}</div></div>${r.sim ? `<span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span>` : ''}</summary>${r.error ? '' : team(r, x, items, noMem, boss)}</details>`).join('')}<p class="dim">Previsão estimada a partir das passivas, líderes, links e valores dos inimigos. Não conta com a sorte nas esferas, com os itens nem com mecânicas especiais do boss.</p>`
+}
+
+function team(r, x, items, noMem, boss) {
+  const tag = u => u.own.form === 'base' ? u.r : u.own.form === 'eza' ? 'EZA' : 'SEZA', dmg = v => v < 1 ? '<span class="zero">0</span>' : `<span class="${v > r.hp * 0.35 ? 'hot' : ''}">${num(v)}</span>`
+  const mem = memories(db.extra.mem, r.team, r.mode, names, { ban: noMem })
+  const advice = r.sim?.why === 'defesa' || (r.sim && r.sim.margin < 0.35) ? 'Leva itens de cura e de redução de dano para os turnos em que o HP desce mais.' : r.sim?.why === 'dano' ? 'Leva itens que sobem o ataque ou mudam esferas de Ki.' : 'Leva um item de cura e um de redução de dano, só por segurança.'
+  const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum</span><div class="rot">${rot.map((y, j) => card(y.u, j ? '2.º' : '1.º')).join('')}</div>`
+  return `<p class="dim">${MODES[r.mode].d}</p><div class="six">${card(r.leader, 'LÍDER')}${r.team.slice(1).map(u => card(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
+  <p class="dim">Líder e amigo: ${esc(r.leader.title)}, ${esc(r.leader.name)}. HP da equipa: ${num(r.hp)}.${r.missing.length ? ' <span class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</span>' : ''}</p>
+  ${r.rot.map(why).join('')}<b>Flutuantes (3.º lugar)</b><div class="rot">${r.float.map(y => card(y.u, '3.º')).join('')}</div>
+  ${r.danger.length ? `<b>Dano que vais receber no turno 5</b><table><tr><th>Carta</th><th>DEF</th><th>Red.</th><th>Normal</th><th>Super</th></tr>${[...r.rot.flat(), ...r.float].map((y, i) => `<tr><td>${esc(y.u.name)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${dmg(r.danger[i].normal)}</td><td>${dmg(r.danger[i].sup)}</td></tr>`).join('')}</table>` : `<table><tr><th>Carta</th><th>DEF t1</th><th>DEF t5</th><th>Red.</th><th>ATK t5</th></tr>${[...r.rot.flat(), ...r.float].map(y => `<tr><td>${esc(y.u.name)}</td><td>${num(y.first.def)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${num(y.fifth.atk)}</td></tr>`).join('')}</table>`}
+  ${boss ? `<p class="dim">Melhor turno: ${num(r.burst)} de dano. O boss mais resistente tem ${num(boss.hp)} de HP${r.burst >= boss.hp ? ', por isso dá para one shot.' : '.'}</p>` : ''}
+  <h3>Support Memories</h3>${noMem ? '<p class="dim">Não são permitidas nesta fase.</p>' : mem.length ? mem.map(({ m, share }) => `<p><b>${esc(m.name)}</b> <span class="dim">${esc(m.film ?? '')} · serve a ${Math.round(share * 100)}% da equipa</span><br>${esc(tr(m.d))}</p>`).join('') : '<p class="dim">Nenhuma ajuda esta equipa de forma clara.</p>'}
+  <h3>Itens</h3><p>${advice}${items ? `<br><span class="dim">${esc(items)}</span>` : ''}</p>`
+}
+
+// Nome do evento mais citado nas descrições do grupo.
+function groupTitle(g) {
+  const n = {}
+  for (const m of g.list) for (const [, k] of m.d.matchAll(/(?:Event|Z-Battle|Z-Area|Tournament|stage|mode)s? "([^"]+)"/gi)) n[k] = (n[k] ?? 0) + 1
+  return g.campaign ?? Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] ?? (g.list[0].d || g.list[0].n)
+}
+
+function missoes() {
+  const day = d => new Date(d.replace(' ', 'T') + 'Z').toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })
+  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar missão" aria-label="Procurar missão"></div><div id="list"></div>`
+  const draw = q => {
+    const gs = db.missions.map(g => ({ g, l: g.list.filter(m => !q || (m.n + m.d + groupTitle(g)).toLowerCase().includes(q)) })).filter(x => x.l.length).sort((a, b) => (a.g.ends ?? '9').localeCompare(b.g.ends ?? '9'))
+    $('#list').innerHTML = gs.map(({ g, l }) => `<details class="box"><summary>${banner(g.img)}<b>${esc(groupTitle(g))}</b> <span class="dim">${l.length} · ${g.ends ? 'até ' + day(g.ends) : 'sem fim'}</span></summary>${l.map(m => `<a class="box" href="#/equipa/missao/${m.id}">${esc(m.d || m.n)}<div class="dim">${m.rw.map(([n, k]) => esc(`${n} x${k}`)).join(' · ')}</div></a>`).join('')}</details>`).join('') || '<p class="empty">Nenhuma missão encontrada.</p>'
+  }
+  $('#q').oninput = e => draw(e.target.value.trim().toLowerCase())
+  draw('')
+}
+
+function novidades() {
+  const day = d => new Date(d).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long' }), recent = [...db.cards].sort((a, b) => (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')).slice(0, 12)
+  view.innerHTML = `<p class="dim">Dados atualizados a ${db.meta.at ? new Date(db.meta.at).toLocaleString('pt-PT', { dateStyle: 'long', timeStyle: 'short' }) : 'data desconhecida'}</p><h2>Cartas novas, EZA e Super EZA</h2><div class="grid">${recent.map(c => card(c, { eza: 'EZA', seza: 'SEZA' }[c.rel.latest_type])).join('')}</div>
+  <h2>Banners</h2>${db.extra.sum.map(s => `<div class="box">${banner(s.img)}<b>${esc(s.name)}</b><div class="dim">até ${day(s.to)}</div></div>`).join('')}<h2>Notícias do jogo</h2>${db.extra.news.map(n => `<a class="box" href="https://dokkan.fyi/news/${n.id}"><b>${esc(n.t)}</b><div class="dim">${day(n.at)}</div></a>`).join('')}
+  <p class="dim">Dados e imagens: <a style="color:inherit" href="https://dokkan.fyi">DOKKAN.FYI</a>. App de fãs, sem ligação à Bandai Namco.</p>`
+}
+
+function contas() {
+  const draw = () => {
+    view.innerHTML = `<p class="dim">Cada conta tem a sua box. As equipas são feitas com as cartas da conta ativa.</p>${acc.list.map(a => `<div class="box"><div class="row"><div><b>${esc(a.name)}</b><div class="dim">${Object.keys(a.own).length} cartas marcadas</div></div>${a.id === current().id ? '<span class="v passa">Ativa</span>' : `<button data-use="${a.id}">Usar esta</button>`}</div><div class="seg"><button data-name="${a.id}">Mudar nome</button>${acc.list.length > 1 ? `<button data-del="${a.id}">Apagar</button>` : ''}</div></div>`).join('')}<button class="main" id="add">Adicionar conta</button>`
+    const on = (k, fn) => view.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => { fn(acc.list.find(a => a.id === +b.dataset[k])); own = current().own; saveOwn(); draw() })
+    on('use', a => { acc.on = a.id })
+    on('name', a => { a.name = prompt('Nome da conta', a.name)?.trim().slice(0, 24) || a.name })
+    on('del', a => { if (confirm(`Apagar "${a.name}" e as ${Object.keys(a.own).length} cartas marcadas nela? Não dá para recuperar.`)) { acc.list = acc.list.filter(x => x !== a); if (acc.on === a.id) acc.on = acc.list[0].id } })
+    $('#add').onclick = () => { const id = Math.max(...acc.list.map(a => a.id)) + 1; acc.list.push({ id, name: `Conta ${id}`, own: {} }); saveOwn(); draw() }
+  }
+  draw()
+}
+
+const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
+const ROUTES = { eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['As minhas cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+function route() {
+  if (!byId) return
+  const [, name = 'eventos', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.eventos
+  $('#title').textContent = title
+  $('#back').hidden = !['carta', 'equipa'].includes(name)
+  document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === `#/${name}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'))
+  scrollTo(0, 0); fn(...args)
+}
+$('#back').onclick = () => history.back()
+addEventListener('hashchange', route)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js')
+load()
