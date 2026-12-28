@@ -73,3 +73,9 @@ test('retratos: reconhece uma carta num print sintético, mesmo escurecida, e re
   const a = readCell(im, px, count, y, 1, 2), b = readCell(im, px, count, y, 0, 3), none = readCell(im, px, count, y, 4, 4)
   assert.equal(a.i, 77); assert.ok(a.light < 0.7); assert.equal(b.i, 33); assert.ok(b.light > 0.7); assert.ok(none.like < 0.6)
 })
+test('inimigos: lê os valores do texto de um print', async () => {
+  const { parseEnemies } = await import('../js/inimigos.js')
+  assert.deepEqual(parseEnemies('Phase 1\nHP: 240,000,000\nATK 1,400,000 DEF 1,000,000\nDamage Reduction 60%\nSuper ATK 3,500,000\nHP 3O0,000,000\nATK 2,000,000'), [{ hp: 240000000, atk: 1400000, def: 1000000, dr: 60 }, { hp: 300000000, atk: 2000000 }])
+  assert.deepEqual(parseEnemies('HP ATK DEF\n12,500,000 800,000 150,000'), [{ hp: 12500000, atk: 800000, def: 150000 }])
+  assert.deepEqual(parseEnemies('ATK +50% when HP is 50% or less\nMissões'), [])
+})

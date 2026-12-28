@@ -1,4 +1,5 @@
 import { pt } from './pt.js'
+import { readEnemies } from './inimigos.js'
 import { findRows, readCell, WIDTH } from './retratos.js'
 import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential } from './engine.js'
 
@@ -15,6 +16,9 @@ let own = current().own, english = localStorage.getItem('en') === '1'
 const saveOwn = () => { current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count() }
 const db = {}, filter = { q: '', ty: '', r: '', cat: '', own: '' }
 let names, byId
+// Inimigos lidos de prints, por fase. Ficam neste telemóvel e só contam enquanto a fonte não tiver os dela.
+const foes = JSON.parse(localStorage.getItem('inimigos') ?? '{}')
+const useFoes = () => { for (const q of db.events.flatMap(a => a.quests)) if (q.mine || !q.enemies.length) { q.enemies = foes[q.stage] ?? []; q.mine = true } }
 
 async function load() {
   const json = n => fetch(`data/${n}.json`).then(r => r.ok ? r.json() : null).catch(() => null)
@@ -23,7 +27,7 @@ async function load() {
   Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {} })
   names = { cats: new Map(nm.cats), links: new Map(nm.links.map(([i, n, d]) => [i, [n, d]])), catSet: new Set(nm.cats.map(c => c[1])) }
   byId = new Map(cards.map(c => [c.id, c]))
-  count(); route()
+  useFoes(); count(); route()
 }
 const count = () => { $('#count').textContent = `${current().name} · ${Object.keys(own).length}` }
 
@@ -186,6 +190,33 @@ function context(kind, id) {
 }
 
 const VERDICT = { passa: '✓ Passa', arriscado: '! Arriscado', falha: '✕ Não passa' }
+const foeBox = x => `<div class="box" id="foes"><b>${x.noData ? 'A minha fonte não tem os inimigos desta fase' : 'Valores lidos do teu print'}</b>
+  ${x.noData ? `<p class="dim">Abre a fase no DokkanInfo, tira print onde se veja HP, ATK, DEF e redução de dano, e carrega-o aqui.</p><p><a style="color:var(--accent)" href="https://dokkaninfo.com/events/challenge/${Math.floor(x.stageId / 1e4)}/${x.stageId}" target="_blank" rel="noopener">1. Abrir no DokkanInfo ↗</a></p>` : ''}
+  <button class="main" id="foe">${x.noData ? '2. Ler print dos inimigos' : 'Ler outro print'}</button><input id="foeShots" type="file" accept="image/*" multiple hidden></div>`
+
+// Mostra o que leu para o utilizador confirmar antes de contar para as equipas.
+async function readFoes(files, stage, done) {
+  const box = $('#foes'), stop = msg => { box.innerHTML = `<b>${esc(msg)}</b><p><button id="again">Tentar outra vez</button></p>`; $('#again').onclick = done }
+  box.innerHTML = '<p class="empty" id="say" role="status">A preparar a leitura…</p>'
+  let list
+  try { list = await readEnemies(files, t => { const el = $('#say'); if (el) el.textContent = t }) } catch (e) { console.error(e); if (box.isConnected) stop('Não consegui ler o print. Verifica a internet e se o ficheiro é uma imagem.'); return }
+  if (!box.isConnected) return
+  if (!list.length) { stop('Não encontrei HP, ATK e DEF neste print. Tira-o mais de perto, com os números bem visíveis.'); return }
+  const field = (k, n, v) => `<label>${n}<input name="${k}" inputmode="numeric" value="${v == null ? '' : v.toLocaleString('pt-PT', { useGrouping: 'always' })}"></label>`
+  box.innerHTML = `<b>Confirma o que li</b><p class="dim">Compara com o print. Os campos vazios não apareciam ou não se liam. Sem redução de dano, conto 0%.</p>${list.map((e, i) => `<fieldset class="foe"><legend>Fase ${i + 1}</legend>${field('hp', 'HP', e.hp)}${field('atk', 'ATK', e.atk)}${field('def', 'DEF', e.def)}${field('dr', 'Redução de dano %', e.dr)}
+    <label>Tipo<select name="ty"><option value="">Não sei</option>${['AGL', 'TEQ', 'INT', 'STR', 'PHY'].map(t => `<option>${t}</option>`).join('')}</select></label><label>Classe<select name="cl"><option value="">Não sei</option><option>Super</option><option>Extreme</option></select></label><button type="button" class="del">Retirar</button></fieldset>`).join('')}
+    <p id="bad" role="alert"></p><button class="main" id="ok">Usar estes valores</button>`
+  box.querySelectorAll('.del').forEach(b => b.onclick = () => b.parentElement.remove())
+  $('#ok').onclick = () => {
+    const rows = [...box.querySelectorAll('.foe')].map((el, i) => {
+      const v = k => el.querySelector(`[name=${k}]`).value, n = k => +v(k).replace(/\D/g, '')
+      return { n: `Inimigo ${i + 1}`, hp: n('hp'), atk: n('atk'), def: n('def'), ty: v('ty'), cl: v('cl'), sk: [['', 'Damage Reduction', Math.min(95, parseFloat(v('dr').replace(',', '.')) || 0), '']] }
+    })
+    if (!rows.length || [...box.querySelectorAll('.foe')].some((el, i) => !rows[i].hp || !rows[i].atk || !/\d/.test(el.querySelector('[name=def]').value))) { $('#bad').textContent = 'Falta o HP, o ATK ou a DEF de um inimigo. Vê no print e completa.'; return }
+    foes[stage] = rows; localStorage.setItem('inimigos', JSON.stringify(foes)); useFoes(); done()
+  }
+}
+
 async function equipa(kind, id) {
   const x = context(kind, id)
   if (!x) return missing()
@@ -195,7 +226,11 @@ async function equipa(kind, id) {
   const boss = [...x.phases].sort((a, b) => b.hp - a.hp)[0]
   view.innerHTML = `${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
   ${x.phases.length ? `<div class="box"><b>${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate</b><table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}</div>` : ''}
-  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.noData && x.stageId ? `<a class="box" href="https://dokkaninfo.com/events/challenge/${Math.floor(x.stageId / 1e4)}/${x.stageId}" target="_blank" rel="noopener"><b>Ver os inimigos no DokkanInfo ↗</b><div class="dim">A minha fonte não os tem. Tira print do HP, ATK, DEF e redução de dano e manda-o na conversa, para eu os juntar à app.</div></a>` : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
+  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.stageId && (x.noData || foes[x.stageId]) ? foeBox(x) : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
+  if ($('#foe')) {
+    $('#foe').onclick = () => $('#foeShots').click()
+    $('#foeShots').onchange = e => { if (e.target.files.length) readFoes([...e.target.files], x.stageId, () => equipa(kind, id)) }
+  }
   const all = localStorage.getItem('todo') === '1', mine = Object.entries(own).filter(([i]) => byId.has(+i)).map(([i, o]) => [byId.get(+i), o])
   const undone = (c, o) => o.todo || o.form !== forms(c).at(-1), waiting = mine.filter(([c, o]) => undone(c, o)).length
   if (waiting) {

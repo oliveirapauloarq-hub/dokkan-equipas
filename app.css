@@ -33,3 +33,4 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:right;
 .zero{color:var(--ok)}.hot{color:var(--bad)}.empty{text-align:center;color:var(--dim);padding:40px 10px}
 summary{cursor:pointer;padding:6px 0;color:var(--accent)}.pre{white-space:pre-line}
 .unit input{width:22px;height:22px;margin:4px auto 0}
+.foe{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;border:1px solid var(--line);border-radius:10px;padding:10px}.foe label{min-width:0;font-size:.85em}.foe input,.foe select{width:100%;box-sizing:border-box;display:block}.foe .del{grid-column:1/-1}
