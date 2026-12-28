@@ -36,12 +36,12 @@ function cartas() {
   const cats = [...names.cats].sort((a, b) => a[1].localeCompare(b[1]))
   const sel = (k, label, list) => `<select data-f="${k}" aria-label="${label}"><option value="">${label}</option>${list.map(([v, n]) => `<option value="${esc(v)}" ${filter[k] == v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
   view.innerHTML = `<div class="bar"><input data-f="q" type="search" placeholder="Procurar por nome ou título" aria-label="Procurar" value="${esc(filter.q)}">${sel('ty', 'Tipo', ['AGL', 'TEQ', 'INT', 'STR', 'PHY'].map(x => [x, x]))}${sel('r', 'Raridade', Object.keys(ORDER).map(x => [x, x]))}${sel('own', 'Todas', [['1', 'Tenho'], ['0', 'Não tenho']])}${sel('cat', 'Categoria', cats)}</div>
-  <p class="dim">Toca numa carta para a marcar. Mantém o dedo em cima para ver os detalhes.</p><div id="list"></div><details><summary>Guardar ou repor a minha box</summary><div class="bar"><button id="exp">Guardar cópia</button><button id="imp">Repor cópia</button><input id="file" type="file" accept=".json" hidden></div></details>`
+  <p class="dim">Toca numa carta para a marcar. Mantém o dedo em cima para ver os detalhes. A seta ⬆ indica as que ainda tens por evoluir ou treinar.</p><div id="list"></div><details><summary>Guardar ou repor a minha box</summary><div class="bar"><button id="exp">Guardar cópia</button><button id="imp">Repor cópia</button><input id="file" type="file" accept=".json" hidden></div></details>`
   let shown = 120
   const draw = () => {
     const q = filter.q.toLowerCase().split(/\s+/).filter(Boolean)
     const list = db.cards.filter(c => (!filter.ty || c.ty === filter.ty) && (!filter.r || c.r === filter.r) && (!filter.cat || c.cats.includes(+filter.cat)) && (!filter.own || !!own[c.id] === (filter.own === '1')) && q.every(w => (c.name + ' ' + c.title).toLowerCase().includes(w)))
-    $('#list').innerHTML = `<p class="dim">${list.length} cartas</p><div class="grid">${list.slice(0, shown).map(c => `<button class="unit ${own[c.id] ? '' : 'off'}" data-id="${c.id}" aria-pressed="${!!own[c.id]}" aria-label="${esc(`${c.r} ${c.ty} ${c.title} ${c.name}`)}"><i class="tag">${own[c.id] && own[c.id].form !== 'base' ? FORM[own[c.id].form].replace('Super EZA', 'SEZA') : c.r}</i>${pic(c)}<span>${esc(c.name)}</span></button>`).join('')}</div>${list.length > shown ? '<p><button class="main" id="more">Mostrar mais</button></p>' : ''}`
+    $('#list').innerHTML = `<p class="dim">${list.length} cartas</p><div class="grid">${list.slice(0, shown).map(c => `<button class="unit ${own[c.id] ? '' : 'off'}" data-id="${c.id}" aria-pressed="${!!own[c.id]}" aria-label="${esc(`${c.r} ${c.ty} ${c.title} ${c.name}`)}"><i class="tag">${own[c.id] && own[c.id].form !== 'base' ? FORM[own[c.id].form].replace('Super EZA', 'SEZA') : c.r}${own[c.id]?.todo ? ' ⬆' : ''}</i>${pic(c)}<span>${esc(c.name)}</span></button>`).join('')}</div>${list.length > shown ? '<p><button class="main" id="more">Mostrar mais</button></p>' : ''}`
     $('#more')?.addEventListener('click', () => { shown += 240; draw() })
   }
   view.querySelectorAll('[data-f]').forEach(e => e.addEventListener('input', () => { filter[e.dataset.f] = e.value; shown = 120; draw() }))
@@ -63,7 +63,7 @@ function cartas() {
     try {
       const x = JSON.parse(await e.target.files[0].text()), ok = Object.entries(x).filter(([i, v]) => byId.has(+i) && FORM[v?.form])
       if (!ok.length) throw 0
-      if (confirm(`Substituir a tua box atual (${Object.keys(own).length} cartas) pela cópia (${ok.length} cartas)?`)) { own = Object.fromEntries(ok.map(([i, v]) => [i, { form: v.form, dupes: Math.min(4, Math.max(0, +v.dupes || 0)) }])); saveOwn(); draw() }
+      if (confirm(`Substituir a tua box atual (${Object.keys(own).length} cartas) pela cópia (${ok.length} cartas)?`)) { own = Object.fromEntries(ok.map(([i, v]) => [i, { form: v.form, dupes: Math.min(4, Math.max(0, +v.dupes || 0)), ...(v.todo ? { todo: true } : {}) }])); saveOwn(); draw() }
     } catch { alert('Este ficheiro não é uma cópia da box. A tua box não foi alterada.') }
   }
   draw()
@@ -78,7 +78,7 @@ function carta(id) {
     view.innerHTML = `<div class="row"><div style="flex:0 0 96px">${pic(c)}</div><div><b>${esc(c.title)}</b><br>${esc(c.name)}<br><span class="dim">${c.r} · ${c.cl} ${c.ty} · custo ${c.cost}</span></div></div>
     <button class="main" id="own" style="margin:12px 0">${own[id] ? '✓ Tenho esta carta (tocar para retirar)' : 'Marcar como minha'}</button>
     <div class="seg" role="group" aria-label="Evolução">${forms(c).map(x => `<button data-form="${x}" aria-pressed="${x === form}">${FORM[x]}</button>`).join('')}</div>
-    ${own[id] ? `<div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
+    ${own[id] ? `<label class="box row"><span>Por evoluir ou treinar<span class="dim" style="display:block">Fica fora das equipas até a teres pronta.</span></span><input id="todo" type="checkbox" ${own[id].todo ? 'checked' : ''}></label><div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
     <table><tr><th>Nível máximo</th><th>HP</th><th>ATK</th><th>DEF</th></tr><tr><td>${FORM[form]}</td><td>${s('hp')}</td><td>${s('atk')}</td><td>${s('def')}</td></tr></table>
     <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
     <h3>Passiva: ${esc(f.pn)}</h3><div class="pre">${text(f.pd)}</div>${f.active ? `<h3>Active Skill</h3><div class="pre">${text(f.active)}</div>` : ''}
@@ -90,6 +90,7 @@ function carta(id) {
     $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
     $('#own').onclick = () => { if (own[id]) delete own[id]; else own[id] = { form, dupes: 0 }; saveOwn(); draw() }
     view.querySelectorAll('[data-form]').forEach(b => b.onclick = () => { form = b.dataset.form; if (own[id]) { own[id].form = form; saveOwn() } draw() })
+    $('#todo')?.addEventListener('change', e => { if (e.target.checked) own[id].todo = true; else delete own[id].todo; saveOwn() })
     view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { own[id].dupes = +b.dataset.d; saveOwn(); draw() })
   }
   draw()
@@ -111,7 +112,7 @@ function eventos() {
 
 function context(kind, id) {
   if (kind === 'livre') return { title: 'Equipa livre', phases: [], rules: [] }
-  if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length } }
+  if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length, stageId: q.stage } }
   if (kind === 'z') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: zEnemy(z), rules: [], good: z.good } }
   const m = db.missions.flatMap(g => g.list).find(x => x.id == id)
   if (!m) return null
@@ -119,7 +120,7 @@ function context(kind, id) {
   const zb = /Extreme Z-Battle/.test(text) && db.zb.find(z => said.includes((z.nick ?? '').toLowerCase())), areas = db.events.filter(a => said.includes(a.name.toLowerCase()))
   const quests = areas.flatMap(a => a.quests.map(q => ({ a, q }))), one = db.events.flatMap(a => a.quests.map(q => ({ a, q }))).find(x => said.includes(x.q.name.toLowerCase()))
   const hit = zb ? null : (n && quests.find(x => x.q.id % 1000 === n)) || one || quests.at(-1), phases = zb ? zEnemy(zb) : hit?.q.enemies ?? []
-  return { title: 'Missão', mission: m, phases, rules: [...(hit?.q.req.map(r => r[0]) ?? []), text], stage: zb ? `Extreme Z-Battle: ${zb.name}` : hit && `${hit.a.name}: ${hit.q.name}`, noData: !phases.length, noTeam: !/\b(?:Clear|Win|Defeat|Complete the|KO)\b/i.test(text) || /^Complete all/i.test(text) }
+  return { title: 'Missão', mission: m, phases, rules: [...(hit?.q.req.map(r => r[0]) ?? []), text], stage: zb ? `Extreme Z-Battle: ${zb.name}` : hit && `${hit.a.name}: ${hit.q.name}`, noData: !phases.length, stageId: hit?.q.stage, noTeam: !/\b(?:Clear|Win|Defeat|Complete the|KO)\b/i.test(text) || /^Complete all/i.test(text) }
 }
 
 const VERDICT = { passa: '✓ Passa', arriscado: '! Arriscado', falha: '✕ Não passa' }
@@ -132,8 +133,13 @@ async function equipa(kind, id) {
   const boss = [...x.phases].sort((a, b) => b.hp - a.hp)[0]
   view.innerHTML = `${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
   ${x.phases.length ? `<div class="box"><b>${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate</b><table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}</div>` : ''}
-  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
-  const units = Object.entries(own).filter(([i]) => byId.has(+i)).map(([i, o]) => unit(byId.get(+i), o, names)).filter(u => !out.has(u.title))
+  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.noData && x.stageId ? `<a class="box" href="https://dokkaninfo.com/events/challenge/${Math.floor(x.stageId / 1e4)}/${x.stageId}" target="_blank" rel="noopener"><b>Ver os inimigos no DokkanInfo ↗</b><div class="dim">A minha fonte não os tem. Tira print do HP, ATK, DEF e redução de dano e manda-o na conversa, para eu os juntar à app.</div></a>` : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
+  const all = localStorage.getItem('todo') === '1', waiting = Object.values(own).filter(o => o.todo).length
+  if (waiting) {
+    view.insertAdjacentHTML('afterbegin', `<label class="box row"><span>Contar também as ${waiting} cartas por evoluir ou treinar</span><input id="all" type="checkbox" ${all ? 'checked' : ''}></label>`)
+    $('#all').onchange = e => { localStorage.setItem('todo', e.target.checked ? '1' : '0'); equipa(kind, id) }
+  }
+  const units = Object.entries(own).filter(([i, o]) => byId.has(+i) && (all || !o.todo)).map(([i, o]) => unit(byId.get(+i), o, names)).filter(u => !out.has(u.title))
   const res = $('#res')
   if (units.length < 6) { res.innerHTML = `<p class="empty">Marca pelo menos 6 cartas na tua box para eu montar equipas. Tens ${units.length} que podem entrar aqui.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>`; return }
   if (x.noTeam) { res.innerHTML = '<p class="empty">Esta missão não depende da equipa: cumpre-se a jogar, a evoluir ou a usar o que ela pede.</p>'; return }
