@@ -196,12 +196,13 @@ async function equipa(kind, id) {
   view.innerHTML = `${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
   ${x.phases.length ? `<div class="box"><b>${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate</b><table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}</div>` : ''}
   ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.noData && x.stageId ? `<a class="box" href="https://dokkaninfo.com/events/challenge/${Math.floor(x.stageId / 1e4)}/${x.stageId}" target="_blank" rel="noopener"><b>Ver os inimigos no DokkanInfo ↗</b><div class="dim">A minha fonte não os tem. Tira print do HP, ATK, DEF e redução de dano e manda-o na conversa, para eu os juntar à app.</div></a>` : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
-  const all = localStorage.getItem('todo') === '1', waiting = Object.values(own).filter(o => o.todo).length
+  const all = localStorage.getItem('todo') === '1', mine = Object.entries(own).filter(([i]) => byId.has(+i)).map(([i, o]) => [byId.get(+i), o])
+  const undone = (c, o) => o.todo || o.form !== forms(c).at(-1), waiting = mine.filter(([c, o]) => undone(c, o)).length
   if (waiting) {
-    view.insertAdjacentHTML('afterbegin', `<label class="box row"><span>Contar também as ${waiting} cartas por evoluir ou treinar</span><input id="all" type="checkbox" ${all ? 'checked' : ''}></label>`)
+    view.insertAdjacentHTML('afterbegin', `<label class="box row"><span><b>Contar as minhas cartas como completas</b><span class="dim" style="display:block">${waiting} estão por evoluir, treinar ou fazer EZA. Liga para veres se o teu plantel chega.</span></span><input id="all" type="checkbox" ${all ? 'checked' : ''}></label>`)
     $('#all').onchange = e => { localStorage.setItem('todo', e.target.checked ? '1' : '0'); equipa(kind, id) }
   }
-  const units = Object.entries(own).filter(([i, o]) => byId.has(+i) && (all || !o.todo)).map(([i, o]) => unit(byId.get(+i), o, names)).filter(u => !out.has(u.title))
+  const units = mine.filter(([, o]) => all || !o.todo).map(([c, o]) => unit(c, all && undone(c, o) ? { ...o, form: forms(c).at(-1), todo: true } : o, names)).filter(u => !out.has(u.title))
   const res = $('#res')
   if (units.length < 6) { res.innerHTML = `<p class="empty">Marca pelo menos 6 cartas na tua box para eu montar equipas. Tens ${units.length} que podem entrar aqui.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>`; return }
   if (x.noTeam) { res.innerHTML = '<p class="empty">Esta missão não depende da equipa: cumpre-se a jogar, a evoluir ou a usar o que ela pede.</p>'; return }
