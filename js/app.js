@@ -165,6 +165,7 @@ function carta(id) {
     view.innerHTML = `<div class="row"><div style="flex:0 0 96px">${pic(c)}</div><div><b>${esc(c.title)}</b><br>${esc(c.name)}<br><span class="dim">${c.r} · ${c.cl} ${c.ty} · custo ${c.cost}</span></div></div>
     <button class="main" id="own" style="margin:12px 0">${own[id] ? '✓ Tenho esta carta (tocar para retirar)' : 'Marcar como minha'}</button>
     <div class="seg" role="group" aria-label="Evolução">${forms(c).map(x => `<button data-form="${x}" aria-pressed="${x === form}">${FORM[x]}</button>`).join('')}</div>
+    ${['UR', 'LR'].includes(c.r) ? `<a class="box" href="#/equipa/carta/${c.id}"><b>🏆 Melhor equipa para esta carta</b><div class="dim">Com todas as cartas do jogo ou só com a tua box</div></a>` : ''}
     ${own[id] ? `<label class="box row"><span>Por evoluir ou treinar<span class="dim" style="display:block">Fica fora das equipas até a teres pronta.</span></span><input id="todo" type="checkbox" ${own[id].todo ? 'checked' : ''}></label><div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
     <table><tr><th>Nível máximo</th><th>HP</th><th>ATK</th><th>DEF</th></tr><tr><td>${FORM[form]}</td><td>${s('hp')}</td><td>${s('atk')}</td><td>${s('def')}</td></tr></table>
     <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
@@ -250,6 +251,8 @@ function eventos() {
 }
 
 function context(kind, id) {
+  // Equipa à volta de uma carta: com todas as do jogo (carta) ou só com a box (minhas).
+  if (kind === 'carta' || kind === 'minhas') { const c = byId.get(+id); return c && { title: 'Melhor equipa', phases: [], rules: [], star: c, whole: kind === 'carta' } }
   if (kind === 'livre') return { title: 'Equipa livre', phases: [], rules: [] }
   if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length, stageId: q.stage, key: `fase/${id}` } }
   if (kind === 'z') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: zEnemy(z), rules: [], good: z.good, key: `z/${id}` } }
@@ -297,24 +300,31 @@ async function equipa(kind, id) {
   const need = x.rules.flatMap(r => requirements(r, names, x.mission && r === x.rules.at(-1) ? x.mission.ch : [])), out = new Set(x.rules.flatMap(r => [...(banned(r) ?? [])]))
   const items = x.rules.find(r => /Support Items? are|types of Support Items/i.test(r)), noMem = x.rules.some(r => /Support Memor\w+ (?:are|is|can)(?:not| not)/i.test(r))
   const boss = [...x.phases].sort((a, b) => b.hp - a.hp)[0]
-  view.innerHTML = `${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
+  view.innerHTML = `${x.star ? `<div class="box row"><div style="flex:0 0 64px">${pic(x.star)}</div><div><b>${esc(x.star.name)}</b><div class="dim">${esc(x.star.title)}</div></div></div><div class="seg" role="group" aria-label="Cartas a usar"><button data-kind="carta" aria-pressed="${x.whole}">Todas as cartas do jogo</button><button data-kind="minhas" aria-pressed="${!x.whole}">Só a minha box</button></div>${x.whole || own[id] ? '' : '<p class="dim">Não tens esta carta. Mostro como ficaria se a tivesses completa.</p>'}` : ''}${x.mission ? `<div class="box"><b>${esc(x.mission.d || x.mission.n)}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}</div>` : ''}
   ${x.phases.length ? `<div class="box"><b>${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate</b><table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}</div>` : ''}
-  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.stageId && (x.noData || foes[x.stageId]) ? foeBox(x) : ''}<div id="res"><p class="empty">A testar equipas contra o evento…</p></div>`
+  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(r)}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.stageId && (x.noData || foes[x.stageId]) ? foeBox(x) : ''}<div id="res"><p class="empty">${x.star ? 'A montar as equipas…' : 'A testar equipas contra o evento…'}</p></div>`
+  view.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => location.replace(`#/equipa/${b.dataset.kind}/${id}`))
   if ($('#foe')) {
     $('#foe').onclick = () => $('#foeShots').click()
     $('#foeShots').onchange = e => { if (e.target.files.length) readFoes([...e.target.files], x.stageId, () => equipa(kind, id)) }
   }
   const all = localStorage.getItem('todo') === '1', mine = inBox(), waiting = mine.filter(([c, o]) => undone(c, o)).length
-  if (waiting) {
+  if (waiting && !x.whole) {
     view.insertAdjacentHTML('afterbegin', `<label class="box row"><span><b>Contar as minhas cartas como completas</b><span class="dim" style="display:block">${waiting} estão por evoluir, treinar ou fazer EZA. Liga para veres se o teu plantel chega.</span></span><input id="all" type="checkbox" ${all ? 'checked' : ''}></label>`)
     $('#all').onchange = e => { localStorage.setItem('todo', e.target.checked ? '1' : '0'); equipa(kind, id) }
   }
-  const units = mine.filter(([, o]) => all || !o.todo).map(([c, o]) => unit(c, all ? maxed(c, o) : o, names)).filter(u => !out.has(u.title))
+  const whole = () => pool ??= db.cards.filter(c => ['UR', 'LR'].includes(c.r)).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names))
+  let units = x.whole ? whole() : mine.filter(([, o]) => all || !o.todo).map(([c, o]) => unit(c, all ? maxed(c, o) : o, names)).filter(u => !out.has(u.title))
+  let star = null
+  if (x.star) {
+    star = units.find(u => u.id === x.star.id) ?? unit(x.star, maxed(x.star, own[id] ?? { form: 'base', dupes: 0 }), names)
+    units = [star, ...units.filter(u => u.same !== star.same)]
+  }
   const res = $('#res')
   if (units.length < 6) { res.innerHTML = `<p class="empty">Marca pelo menos 6 cartas na tua box para eu montar equipas. Tens ${units.length} que podem entrar aqui.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>`; return }
   if (x.noTeam) { res.innerHTML = '<p class="empty">Esta missão não depende da equipa: cumpre-se a jogar, a evoluir ou a usar o que ela pede.</p>'; return }
   await new Promise(r => setTimeout(r, 30))
-  const phases = harder(x.phases, factor), list = options(units, names, { phases, need })
+  const phases = harder(x.phases, factor), list = options(units, names, { phases, need, star })
   if (!res.isConnected) return
   const good = list.filter(r => r.sim?.verdict === 'passa').length, risky = list.filter(r => r.sim?.verdict === 'arriscado').length
   const summary = !x.phases.length ? (x.noData ? 'A fonte não tem os inimigos desta fase, por isso não consigo prever se a equipa passa.' : '')
@@ -336,8 +346,7 @@ async function equipa(kind, id) {
     if (!el.open || el.dataset.done) return
     el.dataset.done = 1
     const r = list[el.dataset.friend]
-    pool ??= db.cards.filter(c => ['UR', 'LR'].includes(c.r)).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names))
-    const best = friends(r.team, pool.filter(u => !out.has(u.title)), phases, names).filter(y => !y.sim || y.sim.won || y.sim.rank > r.sim.rank)
+    const best = friends(r.team, whole().filter(u => !out.has(u.title)), phases, names).filter(y => !y.sim || y.sim.won || y.sim.rank > r.sim.rank)
     el.lastElementChild.outerHTML = best.length ? `<div class="six">${best.map(y => card(y.f, 'AMIGO')).join('')}</div>${best.map(y => `<p><b>${esc(y.f.name)}</b> <span class="dim">${esc(y.f.title)}${y.sim ? ` · ${VERDICT[y.sim.verdict]} · ${line(y)}` : ''}</span></p>`).join('')}<p class="dim">Conta com um amigo na última evolução e com todas as cópias. O resultado de cima conta com um amigo igual ao teu líder.</p>` : '<p>Leva um amigo igual ao teu líder. Não encontrei outro que ajude mais.</p>'
   }))
 }

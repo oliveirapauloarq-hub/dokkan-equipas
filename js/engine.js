@@ -194,8 +194,11 @@ export function averages(u, mode, team, lead, link, support) {
 const meets = (u, r) => r.ids?.includes(u.id) || (r.eza && u.own.form !== 'base') || (r.low && u.r !== 'LR') || (r.both ? r.types.includes(u.ty) && (!r.cls.length || r.cls.includes(u.cl)) : loose(u, r))
 const loose = (u, r) => r.cats.some(c => u.catNames.includes(c)) || r.names.some(n => u.name.includes(n)) || r.types.includes(u.ty) || r.cls.includes(u.cl)
 
-export function build(units, modeKey, names, { enemy, need = [] } = {}) {
+export function build(units, modeKey, names, { enemy, need = [], star } = {}) {
   const mode = MODES[modeKey]
+  // star: a carta que tem de estar na equipa, com um líder que a reforce.
+  if (star && mode.only && !mode.only(star)) return { error: 'Esta carta não serve para esta opção.' }
+  if (star) need = [...need, { cats: [], names: [], types: [], cls: [], ids: [star.id], n: 1 }]
   let pool = units.filter(u => !mode.only || mode.only(u))
   const strict = need.filter(r => r.n >= 6)
   for (const r of strict) pool = pool.filter(u => meets(u, r))
@@ -203,9 +206,9 @@ export function build(units, modeKey, names, { enemy, need = [] } = {}) {
   const type = u => enemy ? (ADV[u.ty] === enemy.ty ? 0.35 : ADV[enemy.ty] === u.ty ? -0.35 : 0) : 0
   const solo = new Map(pool.map(u => [u, averages(u, mode).score + type(u)]))
   // shortcut: só as 150 melhores para esta opção, mais as que cumprem o pedido; subir se faltarem cartas de nicho.
-  if (pool.length > 150) { pool.sort((a, b) => solo.get(b) - solo.get(a)); pool = pool.filter((u, i) => i < 150 || (i < 400 && need.some(r => meets(u, r)))) }
+  if (pool.length > 150) { pool.sort((a, b) => solo.get(b) - solo.get(a)); pool = pool.filter((u, i) => i < 150 || u === star || (i < 400 && need.some(r => meets(u, r)))) }
   // Todos os líderes são avaliados pelo que dão às 6 melhores cartas que reforçam; só os melhores seguem para a montagem completa.
-  const leads = pool.map(l => {
+  const leads = pool.filter(l => !star || l === star || (l.same !== star.same && boost(l.leader, star).def > 0)).map(l => {
     const gain = pool.filter(u => u.same !== l.same).map(u => { const b = boost(l.leader, u); return solo.get(u) + 2.2 * Math.log2((1 + b.atk / 50) * (1 + b.def / 50)) / 2 }).sort((a, b) => b - a).slice(0, 5)
     return { l, v: gain.reduce((a, b) => a + b, 0) + solo.get(l) }
   }).sort((a, b) => b.v - a.v).slice(0, 8).map(x => x.l)

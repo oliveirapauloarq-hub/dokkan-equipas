@@ -93,3 +93,8 @@ test('plano: diz que carta completar e acerta a dificuldade pelos registos', asy
   assert.ok(calibrate(Array(5).fill({ res, phases: foe(edge / 1.15), won: false })) > 1)
   assert.equal(friends(res.team, full, foe(300000), names).length, 3)
 })
+test('melhor equipa para uma carta: a carta entra sempre e o líder reforça-a', () => {
+  const all = read('cards').filter(c => ['UR', 'LR'].includes(c.r)).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names)), star = all.at(-1)
+  const r = build(all.filter(u => u === star || u.same !== star.same), 'bal', names, { star })
+  assert.ok(r.team.includes(star)); assert.ok(r.leader === star || boost(r.leader.leader, star).def > 0)
+})
