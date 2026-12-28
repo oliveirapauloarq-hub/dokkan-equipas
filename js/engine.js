@@ -246,12 +246,12 @@ export function build(units, modeKey, names, { enemy, need = [] } = {}) {
 
 function finish(best, modeKey, names, enemy, need) {
   const missing = need.filter(r => best.team.filter(u => meets(u, r)).length < r.n)
-  return { mode: modeKey, leader: best.team[0], friend: best.team[0], team: best.team, missing, ...rotation(best, MODES[modeKey], names, enemy) }
+  return { mode: modeKey, leader: best.team[0], friend: best.friend ?? best.team[0], team: best.team, missing, ...rotation(best, MODES[modeKey], names, enemy) }
 }
 
-function rotation({ team, lead }, mode, names, enemy) {
-  const all = [...team, team[0]], pairs = []
-  for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) if (all[i] !== all[j]) { const k = sharedLinks(all[i], all[j], names); pairs.push({ i, j, k, v: k.ki * 2 + (k.atk + k.def) / 10 + averages(all[i], mode, team, lead(all[i])).score + averages(all[j], mode, team, lead(all[j])).score }) }
+function rotation({ team, lead, friend = team[0] }, mode, names, enemy) {
+  const all = [...team, friend], pairs = []
+  for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) if (all[i].same !== all[j].same) { const k = sharedLinks(all[i], all[j], names); pairs.push({ i, j, k, v: k.ki * 2 + (k.atk + k.def) / 10 + averages(all[i], mode, team, lead(all[i])).score + averages(all[j], mode, team, lead(all[j])).score }) }
   let best = null
   for (const a of pairs) for (const b of pairs) if (new Set([a.i, a.j, b.i, b.j]).size === 4 && (!best || a.v + b.v > best.v)) best = { v: a.v + b.v, a, b }
   const used = [best.a.i, best.a.j, best.b.i, best.b.j]
@@ -389,4 +389,82 @@ export function potential(u) {
   const wall = s.dr >= 30 || s.guard >= 60 || (u.sa.def && stacks)
   // Só explica o que levou a esta ordem: razões a favor do 1.º e contra os outros.
   return { order, why: why.filter(([k, n]) => k === order[0] ? n > 0 : n < 0).map(w => w[2]), stat: wall || order[0] === 'dodge' ? 'DEF' : 'ATK' }
+}
+
+// ---- box inteira contra todos os combates ----
+// Equipa já escolhida (o 1.º é o líder), com qualquer amigo. Sem amigo, conta com um igual ao líder.
+export function compose(team, names, friend = team[0]) {
+  const lead = u => { const a = boost(team[0].leader, u), b = boost(friend.leader, u); return { hp: a.hp + b.hp, atk: a.atk + b.atk, def: a.def + b.def } }
+  return finish({ team, lead, friend }, 'win', names, null, [])
+}
+
+// shortcut: 4 estilos × 5 tipos de inimigo e sem afinar para cada boss; a página do evento afina e pode encontrar melhor.
+export function squads(units, names, need = []) {
+  const out = new Map()
+  for (const mode of ['bal', 'def', 'atk', 'link']) for (const ty of TYPES) {
+    const r = build(units, mode, names, { need, enemy: { ty, hp: 1, atk: 0, def: 0 } })
+    if (!r.error && !r.missing.length) out.set(r.team.map(u => u.id).join(), r)
+  }
+  return [...out.values()]
+}
+export const judge = (teams, phases) => teams.reduce((top, r) => { const sim = simulate(r, phases); return !top || sim.rank > top.sim.rank ? { r, sim } : top }, null)
+
+// fights: [{ key, phases, need, ban }]. Devolve o veredito de cada combate com as cartas prontas e o que compensa completar.
+export function plan(ready, full, fights, names, say = () => {}) {
+  const groups = Map.groupBy(fights, f => JSON.stringify([f.need, f.ban])), now = {}, open = []
+  let n = 0
+  for (const fs of groups.values()) {
+    const { need, ban } = fs[0], ok = u => !ban.includes(u.title)
+    const a = squads(ready.filter(ok), names, need); say(++n / (groups.size * 2))
+    const b = squads(full.filter(ok), names, need); say(++n / (groups.size * 2))
+    for (const f of fs) {
+      const x = judge(a, f.phases), y = x?.sim.verdict === 'passa' ? null : judge(b, f.phases)
+      now[f.key] = [x?.sim.verdict ?? 'falha', y?.sim.verdict ?? x?.sim.verdict ?? 'falha']
+    }
+    const left = fs.filter(f => now[f.key][0] !== 'passa' && now[f.key][1] === 'passa')
+    if (left.length) for (const r of b) { const wins = left.filter(f => simulate(r, f.phases).verdict === 'passa'); if (wins.length) open.push({ team: r.team, wins }) }
+  }
+  const done = new Set(), won = new Set(), steps = [], lack = team => team.filter(u => u.own.todo && !done.has(u.id))
+  while (steps.length < 4) {
+    const worth = o => o.wins.filter(f => !won.has(f.key)).length / Math.max(1, lack(o.team).length)
+    let best = open.toSorted((a, b) => worth(b) - worth(a))[0]
+    if (!best || !worth(best)) break
+    // Troca as cartas por completar por outras prontas, enquanto compensar.
+    const spare = full.filter(u => (!u.own.todo || done.has(u.id)) && !best.team.includes(u)).map(u => [averages(u, MODES.bal).score, u]).sort((a, b) => b[0] - a[0]).slice(0, 12).map(x => x[1])
+    for (const u of lack(best.team).filter(u => u !== best.team[0])) {
+      const i = best.team.indexOf(u), sample = best.wins.filter(f => !won.has(f.key)).slice(0, 40)
+      let top = null
+      for (const x of spare) {
+        if (sample.some(f => f.ban.includes(x.title)) || best.team.some((y, j) => j !== i && y.same === x.same)) continue
+        const team = best.team.with(i, x), r = compose(team, names)
+        if (sample[0].need.some(q => team.filter(y => meets(y, q)).length < q.n)) continue
+        const keep = sample.filter(f => simulate(r, f.phases).verdict === 'passa').length / sample.length
+        if (!top || keep > top.keep) top = { keep, team, r }
+      }
+      const miss = lack(best.team).length
+      if (top && miss > 1 && top.keep / (miss - 1) > 1 / miss) best = { team: top.team, wins: best.wins.filter(f => simulate(top.r, f.phases).verdict === 'passa') }
+    }
+    const cards = lack(best.team), wins = best.wins.filter(f => !won.has(f.key))
+    if (!wins.length) break
+    cards.forEach(u => done.add(u.id)); wins.forEach(f => won.add(f.key))
+    // Com as mesmas cartas completas, outras equipas podem passar mais combates.
+    for (const o of open) if (!lack(o.team).length) o.wins.forEach(f => { if (!won.has(f.key)) { won.add(f.key); wins.push(f) } })
+    steps.push({ cards: cards.map(u => u.id), team: best.team.map(u => u.id), wins: wins.map(f => f.key) })
+  }
+  return { now, steps }
+}
+
+// Os melhores líderes amigos para uma equipa, entre todas as cartas do jogo.
+export function friends(team, pool, phases, names, n = 3) {
+  const gain = f => team.reduce((a, u) => { const b = boost(f.leader, u); return a + Math.log2((1 + (200 + b.atk) / 100) * (1 + (200 + b.def) / 100) * (1 + (200 + b.hp) / 100)) }, 0) + averages(f, MODES.bal).score / 6
+  const few = pool.map(f => [gain(f), f]).sort((a, b) => b[0] - a[0]).slice(0, phases.length ? 40 : n)
+  return few.map(([, f]) => { const r = compose(team, names, f); return { f, r, sim: phases.length ? simulate(r, phases) : null } }).sort((a, b) => (b.sim?.rank ?? 0) - (a.sim?.rank ?? 0)).slice(0, n)
+}
+
+// Com 5 ou mais resultados registados, acerta a força dos inimigos para as previsões baterem com o que aconteceu.
+export const harder = (phases, k) => k === 1 ? phases : phases.map(e => ({ ...e, atk: e.atk * k }))
+export function calibrate(games) {
+  if (games.length < 5) return 1
+  const hit = k => games.filter(g => simulate(g.res, harder(g.phases, k)).won === g.won).length
+  return [1, 0.9, 1.1, 0.8, 1.2, 0.7, 1.35, 0.6, 1.5].reduce((best, k) => hit(k) > hit(best) ? k : best)
 }

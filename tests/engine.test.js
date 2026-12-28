@@ -79,3 +79,17 @@ test('inimigos: lê os valores do texto de um print', async () => {
   assert.deepEqual(parseEnemies('HP ATK DEF\n12,500,000 800,000 150,000'), [{ hp: 12500000, atk: 800000, def: 150000 }])
   assert.deepEqual(parseEnemies('ATK +50% when HP is 50% or less\nMissões'), [])
 })
+test('plano: diz que carta completar e acerta a dificuldade pelos registos', async () => {
+  const { plan, compose, calibrate, friends } = await import('../js/engine.js')
+  const lr = read('cards').filter(c => c.r === 'LR').slice(0, 24), mk = (c, todo) => unit(c, { form: forms(c).at(-1), dupes: 4, ...(todo && { todo }) }, names)
+  const full = lr.map(c => mk(c, true)), foe = atk => [{ n: 'X', ty: 'STR', cl: 'Super', hp: 20000000, atk, def: 100000, sk: [] }]
+  const p = plan([], full, [{ key: 'a', phases: foe(300000), need: [], ban: [] }, { key: 'b', phases: foe(9e8), need: [], ban: [] }], names)
+  assert.deepEqual(p.now, { a: ['falha', 'passa'], b: ['falha', 'falha'] })
+  assert.deepEqual(p.steps[0].wins, ['a']); assert.ok(p.steps[0].cards.length >= 1)
+  const res = compose(p.steps[0].team.map(i => full.find(u => u.id === i)), names)
+  assert.equal(calibrate(Array(4).fill({ res, phases: foe(300000), won: false })), 1)
+  assert.equal(calibrate(Array(5).fill({ res, phases: foe(300000), won: true })), 1)
+  let edge = 3e5; while (simulate(res, foe(edge)).won) edge *= 1.1
+  assert.ok(calibrate(Array(5).fill({ res, phases: foe(edge / 1.15), won: false })) > 1)
+  assert.equal(friends(res.team, full, foe(300000), names).length, 3)
+})
