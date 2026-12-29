@@ -470,6 +470,43 @@ export function plan(ready, full, fights, names, say = () => {}) {
   return { now, steps }
 }
 
+// Missões com prazo: { id, block, phases, need, ban, limit, loose, deal }. tasks: veredito de cada uma e, se só passar com cartas por completar, quais.
+// sets: por fase (block), as equipas que cumprem várias missões na mesma partida.
+export function chores(ready, full, list, names) {
+  const cache = new Map(), tasks = {}, sets = {}
+  const teams = (who, need, ban) => { const k = JSON.stringify([who === ready, need, ban]); if (!cache.has(k)) cache.set(k, squads(who.filter(u => !ban.includes(u.title)), names, need)); return cache.get(k) }
+  const run = (who, need, m, limit) => teams(who, need, m.ban).map(r => ({ r, sim: simulate(r, m.phases) })).map(x => ({ ...x, ok: x.sim.verdict === 'passa' && x.sim.turns <= limit })).sort((a, b) => b.ok - a.ok || b.sim.rank - a.sim.rank)
+  for (const m of list) {
+    // O simulador diz se se ganha a fase, não o dano de um só ataque.
+    if (m.deal) { tasks[m.id] = ['sem', []]; continue }
+    const limit = m.limit || Infinity, top = run(ready, m.need, m, limit)[0]
+    if (top?.ok) { tasks[m.id] = ['passa', []]; continue }
+    // Das equipas que passam com tudo completo, a que pede menos cartas novas, trocando as que der por outras prontas.
+    const todo = t => t.filter(u => u.own.todo)
+    let best = run(full, m.need, m, limit).filter(x => x.ok).sort((a, b) => todo(a.r.team).length - todo(b.r.team).length)[0]?.r
+    if (best) {
+      best = { ...best, sim: simulate(best, m.phases) }
+      for (const u of todo(best.team)) { const y = swaps(best, best.team.indexOf(u), ready.filter(z => !m.ban.includes(z.title)), names, m).find(z => z.sim.turns <= limit); if (y) best = y }
+    }
+    tasks[m.id] = [m.loose ? 'sem' : !top ? 'cartas' : top.sim.won && top.sim.turns <= limit ? 'arriscado' : 'falha', best ? todo(best.team).map(u => u.id) : []]
+  }
+  for (const [block, ms] of Map.groupBy(list.filter(m => tasks[m.id][0] === 'passa'), m => m.block)) {
+    sets[block] = []
+    for (let left = ms; left.length;) {
+      // Começa pela que mais pede e junta as outras enquanto a mesma equipa as cumprir.
+      let got = [], need = [], limit = Infinity, win = null
+      for (const m of left.toSorted((a, b) => b.need.length - a.need.length)) {
+        const all = [...need, ...m.need], lim = Math.min(limit, m.limit || Infinity), x = run(ready, all, m, lim)[0]
+        if (x?.ok) { got.push(m); need = all; limit = lim; win = x }
+      }
+      if (!win) break
+      sets[block].push({ ids: got.map(m => m.id), team: win.r.team.map(u => u.id), turns: win.sim.turns, margin: win.sim.margin })
+      left = left.filter(m => !got.includes(m))
+    }
+  }
+  return { tasks, sets }
+}
+
 // Os melhores líderes amigos para uma equipa, entre todas as cartas do jogo.
 export function friends(team, pool, phases, names, n = 3) {
   const gain = f => team.reduce((a, u) => { const b = boost(f.leader, u); return a + Math.log2((1 + (200 + b.atk) / 100) * (1 + (200 + b.def) / 100) * (1 + (200 + b.hp) / 100)) }, 0) + averages(f, MODES.bal).score / 6

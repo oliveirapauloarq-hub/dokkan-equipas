@@ -159,3 +159,18 @@ test('trocas: a equipa continua a passar e o pedido da fase cumpre-se', async ()
   }
   assert.equal(swaps(res, 1, units, names, { phases, need }).length, 0)
 })
+
+test('missões com prazo: junta as que cabem numa partida e diz que cartas completar', async () => {
+  const { chores } = await import('../js/engine.js')
+  const lr = read('cards').filter(c => c.r === 'LR').slice(0, 30), mk = (c, todo) => unit(c, { form: forms(c).at(-1), dupes: 4, ...(todo && { todo }) }, names)
+  const foe = atk => [{ n: 'X', ty: 'STR', cl: 'Super', hp: 2e7, atk, def: 1e5, sk: [] }], req = t => requirements(t, names)
+  const five = req('Clear with an AGL Type character, a TEQ Type character, an INT Type character, a STR Type character and a PHY Type character on your team!')
+  const list = [{ id: 1, block: 'a', phases: foe(3e5), need: [], ban: [], limit: 0 }, { id: 2, block: 'a', phases: foe(3e5), need: five, ban: [], limit: 0 }, { id: 3, block: 'b', phases: foe(9e8), need: [], ban: [], limit: 0 }, { id: 4, block: 'b', phases: foe(9e8), need: [], ban: [], limit: 0, loose: true }, { id: 5, block: 'a', phases: foe(3e5), need: [], ban: [], limit: 0, deal: true }]
+  const all = lr.map(c => mk(c)), out = chores(all, all, list, names)
+  assert.deepEqual([1, 2, 3, 4, 5].map(i => out.tasks[i][0]), ['passa', 'passa', 'falha', 'sem', 'sem'])
+  assert.equal(out.sets.a.length, 1); assert.deepEqual(out.sets.a[0].ids.sort(), [1, 2]); assert.equal(out.sets.b, undefined)
+  assert.equal(new Set(out.sets.a[0].team.map(i => lr.find(c => c.id === i).ty)).size, 5)
+  // Sem cartas prontas: a missão fica por fazer e vêm as cartas a completar.
+  const none = chores([], lr.map(c => mk(c, true)), list.slice(0, 1), names)
+  assert.equal(none.tasks[1][0], 'cartas'); assert.ok(none.tasks[1][1].length); assert.deepEqual(none.sets, {})
+})
