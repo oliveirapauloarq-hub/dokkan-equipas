@@ -428,7 +428,7 @@ export function plan(ready, full, fights, names, say = () => {}) {
     if (left.length) for (const r of b) { const wins = left.filter(f => simulate(r, f.phases).verdict === 'passa'); if (wins.length) open.push({ team: r.team, wins }) }
   }
   const done = new Set(), won = new Set(), steps = [], lack = team => team.filter(u => u.own.todo && !done.has(u.id))
-  while (steps.length < 4) {
+  while (steps.length < 12) {
     const worth = o => o.wins.filter(f => !won.has(f.key)).length / Math.max(1, lack(o.team).length)
     let best = open.toSorted((a, b) => worth(b) - worth(a))[0]
     if (!best || !worth(best)) break

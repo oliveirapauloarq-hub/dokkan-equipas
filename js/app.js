@@ -1,6 +1,6 @@
 import { pt } from './pt.js'
 import { readEnemies } from './inimigos.js'
-import { steps, sources, where, progress, before, advance } from './medalhas.js'
+import { steps, sources, where, progress, before, advance, sequence } from './medalhas.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
 import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, harder, calibrate } from './engine.js'
 
@@ -14,7 +14,7 @@ const CDN = 'https://cdn.dokkan.fyi/assets/en/'
 const acc = JSON.parse(localStorage.getItem('contas') ?? 'null') ?? { on: 1, list: [{ id: 1, name: 'Conta 1', own: JSON.parse(localStorage.getItem('own') ?? '{}') }, { id: 2, name: 'Conta 2', own: {} }] }
 const current = () => acc.list.find(a => a.id === acc.on) ?? acc.list[0]
 let own = current().own, english = localStorage.getItem('en') === '1'
-const saveOwn = () => { current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count() }
+const saveOwn = () => { current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count(); later() }
 const db = {}, filter = { q: '', ty: '', r: '', cat: '', own: '' }
 let names, byId
 // Inimigos lidos de prints, por fase. Ficam neste telemóvel e só contam enquanto a fonte não tiver os dela.
@@ -49,7 +49,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([2, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 const badge = (key, p) => { const v = p?.now[key]; return `${beaten(key) ? '<span class="v passa">✓ Já passaste</span>' : ''}${v ? ` <span class="v ${v[0]}">${v[0] !== 'passa' && v[1] === 'passa' ? '⬆ Passa se completares cartas' : VERDICT[v[0]]}</span>` : ''}` }
 const count = () => { $('#count').textContent = `${current().name} · ${Object.keys(own).length}` }
@@ -270,48 +270,74 @@ function soon() {
 }
 
 const inBox = () => Object.entries(own).filter(([i]) => byId.has(+i)).map(([i, o]) => [byId.get(+i), o])
-let worker
-function plano() {
+// O plano da box refaz-se sozinho em segundo plano sempre que a box, os dados ou os registos mudam.
+let worker, wait, progressText = '', broken = 0
+const later = () => { clearTimeout(wait); wait = setTimeout(refresh, 2500) }
+const say = t => { progressText = t; const el = $('#run'); if (el) el.textContent = t }
+function refresh() {
+  clearTimeout(wait)
+  if (!byId) return
+  const mine = inBox(), mark = stamp(), id = current().id
+  if (worker?.mark === mark && worker.id === id) return
   worker?.terminate(); worker = null
-  const mine = inBox()
-  if (mine.length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu a comparar com os eventos.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return }
-  const p = verdicts()
-  if (p) return showPlan(p)
-  view.innerHTML = '<p class="empty" id="run" role="status">A testar a tua box contra todos os eventos… Pode demorar um ou dois minutos. Mantém este ecrã aberto.</p>'
+  if (mine.length < 6 || verdicts() || broken === mark) return
   const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.flatMap(z => z.senemy ? [`z/${z.id}`, `zn/${z.id}`] : [`z/${z.id}`])]
   const fights = [...new Set(all)].map(key => ({ key, x: context(...key.split('/')) })).filter(f => f.x.phases.length).map(({ key, x }) => ({ key, phases: harder(x.phases, factor), need: x.rules.flatMap(r => requirements(r, names)), ban: x.rules.flatMap(r => [...(banned(r) ?? [])]) }))
-  const mark = stamp(), id = current().id, w = worker = new Worker('js/calculo.js', { type: 'module' })
+  const w = worker = Object.assign(new Worker('js/calculo.js', { type: 'module' }), { mark, id })
+  const text = p => `A testar a tua box contra ${fights.length} combates… ${p}%. Podes usar a app entretanto, mas não a feches.`
+  say(text(0))
   w.onmessage = ({ data }) => {
-    if (data.p) { const el = $('#run'); if (el) el.textContent = `A testar a tua box contra ${fights.length} combates… ${Math.round(data.p * 90)}%`; return }
-    w.terminate(); if (worker === w) worker = null
+    if (worker !== w) return
+    if (data.p) return say(text(Math.round(data.p * 90)))
+    w.terminate(); worker = null
     plans[id] = { stamp: mark, ...data.out }; localStorage.setItem('planos', JSON.stringify(plans))
     if (location.hash.startsWith('#/plano')) plano()
   }
-  w.onerror = e => { console.error(e); w.terminate(); const el = $('#run'); if (el) el.textContent = 'O cálculo falhou. Fecha a app, volta a abri-la e tenta outra vez.' }
+  w.onerror = e => { console.error(e); w.terminate(); if (worker === w) worker = null; broken = mark; say('O cálculo falhou. Fecha a app, volta a abri-la e tenta outra vez.') }
   w.postMessage({ names, fights, ready: mine.filter(([, o]) => !o.todo), full: mine.map(([c, o]) => [c, maxed(c, o)]) })
 }
+function plano() {
+  if (inBox().length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu a comparar com os eventos.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return }
+  const p = verdicts()
+  if (p) return showPlan(p)
+  refresh()
+  view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`
+}
+// Ordem por que compensa evoluir a box: { c, i, step, at, ok, wins, team }.
+function order(p) {
+  medalMap ??= sources(db.events, db.zb, db.missions)
+  const list = inBox().filter(([c, o]) => ['UR', 'LR'].includes(c.r) && undone(c, o))
+  return sequence(list, p.steps, k => beaten(k) || p.now[k]?.[0] === 'passa' ? 2 : p.now[k]?.[0] === 'falha' ? 0 : 1, medalMap)
+}
+const CAN = ['✕ Há um que não passas', '! Há um sem garantia', '✓ Passas todos']
+const COLOR = ['falha', 'arriscado', 'passa']
+const seqItem = (x, n) => `<details class="box" ${n === 1 ? 'open' : ''}><summary><b>${n}. ${esc(x.c.name)}</b> <span class="dim">${x.c.r} ${x.c.ty} · ${esc(x.c.title)}</span>${x.wins.length ? `<div style="color:var(--accent)">Com ela pronta, deves passar pelo menos mais ${x.wins.length} combate${x.wins.length === 1 ? '' : 's'}</div>` : x.goes ? `<div class="dim">Conta para os combates novos do n.º ${x.goes}</div>` : ''}</summary>
+  <div class="row"><div style="flex:0 0 72px">${card(x.c)}</div><div style="flex:1"><b>${x.step ? `Agora: ${x.step.name}` : 'Só falta treinar'}</b><div><span class="v ${COLOR[x.ok]}">${CAN[x.ok]}</span></div></div></div>
+  ${x.at.map(s => `<a class="box" href="#/equipa/${s.key}/${x.c.id}/${x.i}"><b>${esc(s.name)}</b> <span class="dim">${esc(s.diff ?? '')}</span><div class="dim">${s.gives.map(([m, l]) => `${esc(medal(m))} ×${x.step.medals.find(y => y[0] === m)[1]}${l ? ` a partir do nível ${l}` : ''}`).join(' · ')}</div><div style="color:var(--accent)">Ver a equipa para passar ›</div></a>`).join('')}
+  ${x.step && !x.at.length ? '<p class="dim">A fonte não diz onde se ganham estas medalhas.</p>' : ''}<p><a style="color:var(--accent)" href="#/carta/${x.c.id}">Ver todos os passos e marcar os feitos ›</a></p>
+  ${x.wins.length ? `<details><summary>Ver a equipa e os combates novos</summary><div class="six">${x.team.map((c, j) => card(byId.get(c), j ? '' : 'LÍDER')).join('')}</div>${x.wins.slice(0, 30).map(k => `<a class="box" href="#/equipa/${k}">${esc(context(...k.split('/'))?.title ?? '')}</a>`).join('')}${x.wins.length > 30 ? `<p class="dim">e mais ${x.wins.length - 30}</p>` : ''}</details>` : ''}</details>`
 function showPlan(p) {
-  const title = k => context(...k.split('/'))?.title ?? '', vs = Object.entries(p.now), n = f => vs.filter(([, v]) => f(v)).length
+  const seq = order(p), vs = Object.entries(p.now), n = f => vs.filter(([, v]) => f(v)).length
   const groups = { passa: v => v[0] === 'passa', arriscado: v => v[0] === 'arriscado' && v[1] !== 'passa', evoluir: v => v[0] !== 'passa' && v[1] === 'passa', falha: v => v[0] === 'falha' && v[1] !== 'passa' }
   const label = { passa: '✓ Já passas', evoluir: '⬆ Passas se completares cartas', arriscado: '! Arriscados', falha: '✕ Ainda não passas' }
   const areas = [...db.events.map(a => ({ n: a.name, ks: a.quests.map(q => [`fase/${q.id}`, `${q.name} ${q.diff}`]) })), { n: 'Extreme Z-Battles', ks: db.zb.flatMap(z => z.senemy ? [[`zn/${z.id}`, z.name], [`z/${z.id}`, `${z.name} (Super)`]] : [[`z/${z.id}`, z.name]]) }]
   const unknown = db.events.flatMap(a => a.quests).filter(q => !q.enemies.length).length
   view.innerHTML = `<h2>${n(groups.passa)} de ${vs.length} combates</h2><p>É o que a ${esc(current().name)} já deve passar com as cartas prontas. Com todas completas seriam ${n(v => v[1] === 'passa')}.</p>
-    <h2>O que evoluir primeiro</h2>${p.steps.length ? p.steps.map((s, i) => `<div class="box"><b>${i + 1}. ${s.cards.length ? `Completa ${s.cards.length === 1 ? 'esta carta' : `estas ${s.cards.length} cartas`}` : 'Já tens as cartas para esta equipa'}</b><div class="dim">e deves passar mais ${s.wins.length} combate${s.wins.length === 1 ? '' : 's'}</div><div class="grid">${s.cards.map(c => card(byId.get(c))).join('')}</div>
-      <details><summary>Ver a equipa e os combates</summary><div class="six">${s.team.map((c, j) => card(byId.get(c), j ? '' : 'LÍDER')).join('')}</div>${s.wins.slice(0, 30).map(k => `<a class="box" href="#/equipa/${k}">${esc(title(k))}</a>`).join('')}${s.wins.length > 30 ? `<p class="dim">e mais ${s.wins.length - 30}</p>` : ''}</details></div>`).join('') : `<p>${n(groups.falha) ? 'Completar cartas que já tens não chega para passar mais combates. Faltam-te cartas novas.' : 'Não tens nada em falta: já passas todos.'}</p>`}
+    <h2>A tua sequência</h2>${seq.length ? `<p class="dim">Evolui por esta ordem. Refaz-se sozinha sempre que mudas a box.</p>${seq.slice(0, 15).map((x, i) => seqItem(x, i + 1)).join('')}${seq.length > 15 ? `<button id="more">Ver as outras ${seq.length - 15} cartas</button>` : ''}` : '<p>Tens as cartas UR e LR todas completas.</p>'}
     <h2>Eventos</h2><div class="seg" role="group" aria-label="Filtro">${Object.keys(label).map(k => `<button data-g="${k}">${label[k]} (${n(groups[k])})</button>`).join('')}</div><div id="list"></div>
     <p class="dim">Previsão rápida, com as mesmas regras da página de cada evento. Lá, a equipa é afinada para o boss e pode correr melhor. ${unknown} fases ficaram de fora por a fonte não ter os inimigos.</p>`
   const draw = g => {
     view.querySelectorAll('[data-g]').forEach(b => b.setAttribute('aria-pressed', b.dataset.g === g))
     $('#list').innerHTML = areas.map(a => ({ n: a.n, ks: a.ks.filter(([k]) => p.now[k] && groups[g](p.now[k])) })).filter(a => a.ks.length).map(a => `<details class="box"><summary><b>${esc(a.n)}</b> <span class="dim">${a.ks.length}</span></summary>${a.ks.map(([k, t]) => `<a class="box" href="#/equipa/${k}">${esc(t)} ${beaten(k) ? '<span class="v passa">✓ Já passaste</span>' : ''}</a>`).join('')}</details>`).join('') || '<p class="empty">Nenhum combate aqui.</p>'
   }
+  $('#more')?.addEventListener('click', e => { e.target.outerHTML = seq.slice(15).map((x, i) => seqItem(x, i + 16)).join('') })
   view.querySelectorAll('[data-g]').forEach(b => b.onclick = () => draw(b.dataset.g))
   draw('passa')
 }
 
 function eventos() {
   const p = verdicts()
-  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento, fase ou inimigo" aria-label="Procurar evento"></div><a class="box" href="#/equipa/livre/0"><b>Equipa livre</b><div class="dim">As melhores equipas da tua box, sem evento escolhido</div></a><a class="box" href="#/plano"><b>O que passo e o que evoluir</b><div class="dim">A tua box contra todos os eventos, e as cartas que mais compensa completar</div></a>${soon()}<div id="list"></div>`
+  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento, fase ou inimigo" aria-label="Procurar evento"></div><a class="box" href="#/equipa/livre/0"><b>Equipa livre</b><div class="dim">As melhores equipas da tua box, sem evento escolhido</div></a><a class="box" href="#/plano"><b>A minha sequência</b><div class="dim">Que carta evoluir primeiro, em que evento, e o que já passas</div></a>${soon()}<div id="list"></div>`
   const draw = q => {
     const ok = s => s.toLowerCase().includes(q)
     const ev = db.events.map(a => ({ a, qs: a.quests.filter(x => !q || ok(a.name) || ok(x.name) || x.enemies.some(e => ok(e.n))) })).filter(x => x.qs.length)
@@ -482,12 +508,12 @@ function contas() {
 }
 
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
-const ROUTES = { plano: ['O que passo', plano], eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['As minhas cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const ROUTES = { plano: ['A minha sequência', plano], eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['As minhas cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'eventos', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.eventos
   $('#title').textContent = title
-  if (name !== 'plano') { worker?.terminate(); worker = null }
+  later()
   $('#back').hidden = !['carta', 'equipa', 'plano'].includes(name)
   document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === `#/${name}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'))
   scrollTo(0, 0); fn(...args)

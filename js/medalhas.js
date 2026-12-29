@@ -59,3 +59,30 @@ export function advance(list, c, o, done) {
   const { todo, step, ...rest } = o, form = before(list, c, done)
   return form ? { ...rest, form } : { ...rest, form: 'base', todo: true, step: done }
 }
+
+// Ordem por que evoluir a box. mine: [[carta, estado]] por completar; plan: passos do plano da box, do que mais ajuda para o que menos ajuda;
+// can(combate): 2 passa, 1 não se sabe ou é arriscado, 0 não passa. Uma carta que ainda não dá para evoluir espera pelas que a tornam possível.
+export function sequence(mine, plan, can, map) {
+  const passed = new Set(), left = new Map(mine.map(([c, o]) => { const l = steps(c.path), done = progress(l, c, o); return [c.id, { c, list: l, done }] })), waiting = plan.map((s, n) => ({ ...s, n })), out = []
+  const power = s => passed.has(s.key) ? 2 : s.key.startsWith('missao/') ? 1 : can(s.key)
+  const from = (x, n) => { const l = map.get(n) ?? [], own = l.filter(s => s.for?.includes(x.c.id)); return own.length ? own : l }
+  const best = (x, n) => from(x, n).reduce((a, s) => Math.max(a, power(s)), from(x, n).length ? 0 : 1)
+  const ok = x => Math.min(2, ...x.list.slice(x.done).flatMap(s => s.medals.map(([n]) => best(x, n))))
+  const put = (x, extra = {}) => {
+    // Só os combates mais seguros para cada medalha, e desses os que juntos as dão todas.
+    const step = x.list[x.done], safe = step && new Map(step.medals.map(([n]) => [n, from(x, n).filter(s => power(s) === best(x, n))])), w = step && where(step, safe, x.c.id)
+    out.push({ c: x.c, i: x.done, step, at: w ? w.list.slice(0, w.main) : [], ok: ok(x), wins: [], team: [], ...extra }); left.delete(x.c.id)
+  }
+  while (waiting.length) {
+    const need = s => s.cards.filter(i => left.has(i)), free = waiting.filter(s => !waiting.some(y => y !== s && y.cards.some(i => s.team.includes(i) && !s.cards.includes(i))))
+    const rate = s => Math.min(2, ...need(s).map(i => ok(left.get(i)))), s = free.reduce((a, b) => rate(b) > rate(a) ? b : a, free[0] ?? waiting[0]), cards = need(s)
+    const goes = out.length + cards.length
+    cards.forEach((i, k) => put(left.get(i), k === cards.length - 1 ? { wins: s.wins, team: s.team } : { goes }))
+    waiting.splice(waiting.indexOf(s), 1)
+    // As vitórias de um passo contam com as cartas de todos os anteriores.
+    for (const y of plan.slice(0, waiting.length ? Math.min(...waiting.map(z => z.n)) : plan.length)) y.wins.forEach(k => passed.add(k))
+  }
+  const rest = [...left.values()].map(x => [ok(x), x]).sort((a, b) => b[0] - a[0] || (b[1].c.r === 'LR') - (a[1].c.r === 'LR') || (a[1].list.length - a[1].done) - (b[1].list.length - b[1].done))
+  rest.forEach(([, x]) => put(x))
+  return out
+}

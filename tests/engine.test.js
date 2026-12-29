@@ -133,3 +133,15 @@ test('a sequência de medalhas nunca conta com a carta já evoluída', async () 
   assert.equal(progress(list, c, undefined), 0)
   assert.equal(progress(list, c, { form: 'base', todo: true, step: 99 }), 3)
 })
+
+test('sequência da box: adia a carta que ainda não dá para evoluir', async () => {
+  const { sequence } = await import('../js/medalhas.js')
+  const mk = (id, m) => [{ id, r: 'UR', path: [`Z-Awakening into [T] N {${id}} (Awakening Medals: ${m} x5)`] }, { form: 'base', todo: true }]
+  const map = new Map([['A', [{ key: 'fase/1', name: 'um' }]], ['B', [{ key: 'fase/2', name: 'dois' }]], ['C', [{ key: 'fase/3', name: 'três' }]]])
+  const plan = [{ cards: [10], team: [10], wins: ['fase/9'] }, { cards: [20], team: [20], wins: ['fase/1', 'fase/3'] }]
+  const out = sequence([mk(10, 'A'), mk(20, 'B'), mk(30, 'C'), mk(40, 'Z')], plan, k => k === 'fase/2' ? 2 : 0, map)
+  // 10 vem depois de 20, que é a que dá para fazer já.
+  assert.deepEqual(out.map(x => x.c.id), [20, 10, 30, 40])
+  assert.deepEqual(out.map(x => x.ok), [2, 0, 2, 1])
+  assert.deepEqual(out[0].at.map(s => s.key), ['fase/2']); assert.equal(out[1].wins.length, 1); assert.deepEqual(out[3].at, [])
+})
