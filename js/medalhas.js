@@ -92,3 +92,16 @@ export function stages(c) {
   const ids = [c.path[0]?.match(/\{(\d+)\}/)?.[1], ...steps(c.path).filter(x => x.kind === 'z' || x.kind === 'dokkan').map(x => x.id)].filter(Boolean).map(Number)
   return ids.filter((x, i) => x !== ids[i - 1]).map(i => Math.floor(i / 10) * 10)
 }
+
+// Cartas grátis que sobem o super ataque de c. fam: { forma: raridade } das cartas que servem; rates: percentagem por raridade;
+// cardOf(forma) → carta; places(carta) → [{ on }], on: 2 dá para repetir agora, 1 só uma vez ou só às vezes, 0 fechado.
+export function farm(c, fam, rates, cardOf, places) {
+  const by = new Map()
+  for (const [id, r] of Object.entries(fam)) { const k = cardOf(+id); if (k?.free) by.set(k, [...(by.get(k) ?? []), [+id, r]]) }
+  return [...by].map(([k, l]) => {
+    // Uma cópia da própria carta dá sempre 100%.
+    const drop = +(k.path[0]?.match(/\{(\d+)\}/)?.[1] ?? k.id), all = l.map(([id, r]) => [r, k === c ? 100 : rates[r], id === drop]).sort((a, b) => a[0] - b[0] || b[2] - a[2])
+    const at = places(k)
+    return { c: k, rates: all.filter((x, i) => !i || x[1] !== all[i - 1][1]), at, on: Math.max(-1, ...at.map(p => p.on)) }
+  }).filter(x => x.rates.at(-1)[1] > 0).sort((a, b) => b.on - a.on || b.rates[0][1] - a.rates[0][1] || b.rates.at(-1)[1] - a.rates.at(-1)[1])
+}

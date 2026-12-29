@@ -1,8 +1,8 @@
 import { pt } from './pt.js'
 import { readEnemies } from './inimigos.js'
-import { steps, sources, where, progress, before, advance, sequence, stages } from './medalhas.js'
+import { steps, sources, where, progress, before, advance, sequence, farm, stages } from './medalhas.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
-import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, swaps, harder, calibrate } from './engine.js'
+import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, swaps, harder, calibrate, clashFoes, clashTeam, groups } from './engine.js'
 
 const $ = s => document.querySelector(s), view = $('#view')
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -25,13 +25,14 @@ const useFoes = () => { for (const q of db.events.flatMap(a => a.quests)) if (q.
 
 async function load() {
   const json = n => fetch(`data/${n}.json`).then(r => r.ok ? r.json() : null).catch(() => null)
-  const [cards, nm, events, zb, missions, extra, meta, from] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens'].map(json))
+  const [cards, nm, events, zb, missions, extra, meta, from, train, modes] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens', 'treino', 'modos'].map(json))
   if (!cards || !nm) { view.innerHTML = '<p class="empty">Não consegui carregar as cartas. Verifica a ligação à internet e abre a app outra vez.</p>'; return }
-  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {} })
+  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {}, train: train ?? { g: {} }, modes: modes ?? { frontier: [] } })
   names = { cats: new Map(nm.cats), links: new Map(nm.links.map(([i, n, d]) => [i, [n, d]])), catSet: new Set(nm.cats.map(c => c[1])) }
   byId = new Map(cards.map(c => [c.id, c]))
   // Prémios de missões que são cartas: a fonte só dá o número da primeira forma.
   const first = new Map(cards.flatMap(c => [c.id, ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => +m[1]))].map(i => [i, c])))
+  db.formOf = first
   db.given = new Map()
   for (const g of db.missions) for (const m of g.list) for (const x of m.rw) if (x[2]) { const c = first.get(x[2]); x[0] = c?.name ?? ([1002630, 1002640, 1002650, 1005480].includes(x[2]) ? 'Estátua do Hercule (Zeni)' : 'Carta'); if (c) db.given.set(c.id, [...(db.given.get(c.id) ?? []), m]) }
   useFoes(); tune(); count(); route()
@@ -55,7 +56,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([4, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([5, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 // Missões que o utilizador já fez, por conta.
 const did = JSON.parse(localStorage.getItem('feitas') ?? '{}'), isDone = id => (did[current().id] ?? []).includes(id)
@@ -273,6 +274,7 @@ function carta(id) {
     ${forms(c).length > 1 ? `<div class="seg" role="group" aria-label="Evolução">${forms(c).map(x => `<button data-form="${x}" aria-pressed="${x === form}">${FORM[x]}</button>`).join('')}</div>` : ''}
     ${['UR', 'LR'].includes(c.r) ? `<a class="box" href="#/equipa/carta/${c.id}"><b>🏆 Melhor equipa para esta carta</b><div class="dim">Com todas as cartas do jogo ou só com a tua box</div></a>` : ''}
     ${medalhas(c)}
+    ${superAtaque(c)}
     ${own[id] ? `<label class="box row"><span>Por evoluir<span class="dim" style="display:block">Fica fora das equipas até a evoluíres. Se só falta treinar, tira o visto.</span></span><input id="todo" type="checkbox" ${own[id].todo ? 'checked' : ''}></label><div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
     <table><tr><th>Nível máximo</th><th>HP</th><th>ATK</th><th>DEF</th></tr><tr><td>${FORM[form]}</td><td>${s('hp')}</td><td>${s('atk')}</td><td>${s('def')}</td></tr></table>
     <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
@@ -404,7 +406,7 @@ function inicio() {
     ${seq.length ? sect('seq', '📋 A minha sequência', `${seq.length} cartas por evoluir`, `<div class="grid box5">${seq.slice(0, 5).map((x, i) => card(x.c, `${i + 1}.º`, art(x.c))).join('')}</div><p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver os passos e os eventos ›</a></p>`) : ''}`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
-const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
+const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
 function mais() { view.innerHTML = MORE }
 
 function plano() {
@@ -414,15 +416,36 @@ function plano() {
   refresh()
   view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`
 }
-// Onde se ganha hoje uma carta grátis: [{ t: texto, h: ligação }], do mais simples para o mais demorado.
-function origin(c) {
+// Onde se ganha uma carta grátis: [{ t: texto, h: ligação, on }]. on: 2 dá para repetir agora, 1 só uma vez ou só às vezes, 0 fechado.
+function places(c) {
   const f = db.from[c.id] ?? {}, soon = d => !d || new Date(d.replace(' ', 'T') + 'Z') > Date.now()
-  const quests = (f.d ?? []).flatMap(([id, diff]) => db.events.flatMap(a => a.quests.filter(q => q.id === id).map(q => ({ t: `Ganha-se em ${a.name}: ${q.name} (${diff})`, h: `#/equipa/fase/${id}` }))))
-  return [...quests, ...(db.given.get(c.id) ?? []).slice(0, 2).map(m => ({ get t() { const x = context('missao', m.id)?.stage; return `Missão${x ? ` em ${x}` : ''}: ${short(m)}` }, h: `#/equipa/missao/${m.id}` })),
-    ...(f.t ?? []).filter(x => soon(x[2])).sort((a, b) => a[1] - b[1]).slice(0, 1).map(([n, k]) => ({ t: `Troca na loja da Baba por ${k.toLocaleString('pt-PT')} × ${n}` })), ...(f.w ? [{ t: 'Prémio do World Tournament' }] : [])]
+  const quests = (f.d ?? []).map(([id, diff, area, name, story]) => {
+    const a = db.events.find(a => a.quests.some(q => q.id === id)), n = area ?? a?.name
+    return { t: `${n}${name && name !== n ? `: ${name}` : ''} (${diff})`, h: a && `#/equipa/fase/${id}`, on: a || story ? 2 : 0, story }
+  })
+  return [...quests, ...(db.given.get(c.id) ?? []).slice(0, 2).map(m => ({ get t() { const x = context('missao', m.id)?.stage; const t = `Missão${x ? ` em ${x}` : ''}: ${short(m)}`; return t.length > 110 ? `${t.slice(0, 105).replace(/\s+\S*$/, '')}…` : t }, h: `#/equipa/missao/${m.id}`, on: 1, once: true })),
+    ...(f.t ?? []).filter(x => soon(x[2])).sort((a, b) => a[1] - b[1]).slice(0, 1).map(([n, k]) => ({ t: `Troca na loja da Baba por ${k.toLocaleString('pt-PT')} × ${n}`, on: 2, shop: true })), ...(f.w ? [{ t: 'Prémio do World Tournament', on: 1 }] : [])].sort((a, b) => b.on - a.on)
+}
+const origin = c => places(c).filter(p => p.on)
+const placeRow = p => `<div><span class="v ${['falha', 'arriscado', 'passa'][p.on]}">${p.on === 2 ? p.story ? 'Sempre aberto' : p.shop ? 'Na loja' : 'Aberto agora' : p.on ? p.once ? 'Uma vez' : 'Quando há torneio' : 'Fechado agora'}</span> ${p.h ? `<a href="${p.h}">${esc(p.t)}</a>` : esc(p.t)}</div>`
+const RAR = ['N', 'R', 'SR', 'SSR', 'UR', 'LR']
+// Super ataque: que cartas grátis o sobem, com que percentagem e onde se ganham.
+function superAtaque(c) {
+  const g = db.train.g[c.same]
+  if (!['UR', 'LR'].includes(c.r)) return ''
+  if (!g) return sect('sa', '⚡ Subir o super ataque', 'ainda sem dados', '<p class="dim">A fonte ainda não diz que cartas sobem o super ataque desta.</p>')
+  const l = farm(c, g.f, db.train.rates, i => db.formOf.get(i), places), drops = x => x.at.some(p => p.on === 2 && !p.shop), now = l.filter(x => x.on === 2).sort((a, b) => drops(b) - drops(a))
+  const row = x => {
+    const [r0, p0, drop] = x.rates[0], up = x.rates.slice(1)
+    return `<div class="row task"><div style="flex:0 0 60px">${card(x.c, '', stages(x.c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(x.c.name)}</b> <span class="dim">${x.c.ty}${x.c === c ? ' · cópia desta carta' : ''}</span><div><b style="color:var(--accent)">${p0}%</b> ${drop ? `como sai (${RAR[r0]})` : `acordada para ${RAR[r0]}`}${up.map(([r, p]) => ` · <b>${p}%</b> acordada para ${RAR[r]}`).join('')}</div>${x.at.filter(p => p.on === Math.max(0, x.on)).slice(0, 3).map(placeRow).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>`
+  }
+  const more = (t, l) => l.length ? `<details><summary>${t} (${l.length})</summary>${l.map(row).join('')}</details>` : ''
+  return sect('sa', '⚡ Subir o super ataque', now.length ? `✓ farma-se agora com ${now.length} carta${now.length === 1 ? '' : 's'} grátis` : l.some(x => x.on === 0) ? 'farma-se, mas os eventos estão fechados' : l.length ? 'sem farm repetível agora' : 'não se farma com cartas grátis',
+    `${now.slice(0, 3).map(row).join('')}${more('Mais cartas que se farmam agora', now.slice(3))}${more('Só uma vez ou só às vezes', l.filter(x => x.on === 1))}${more('Eventos fechados agora', l.filter(x => x.on === 0))}${more('Sem origem conhecida', l.filter(x => x.on < 0))}
+    <p class="dim">${l.length ? 'A percentagem é a hipótese de cada carta usada no treino subir 1 nível. ' : ''}Em qualquer carta também servem o Elder Kai (100%) e o Elder Kai (Dozing) (30%).</p>`)
 }
 const wanted = () => db.cards.filter(c => c.free && ['UR', 'LR'].includes(c.r) && !own[c.id])
-const giftRow = (c, g) => { const o = origin(c); return `<div class="row task"><div style="flex:0 0 60px">${card(c, '', stages(c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(c.name)}</b> <span class="dim">${c.r} ${c.ty}</span>${g ? `<div style="color:var(--accent)">Com ela completa, passas mais ${g.wins.length} combate${g.wins.length === 1 ? '' : 's'} do que hoje</div>${g.only ? `<div class="dim">${g.only} desses não consegues só com as cartas da tua sequência.</div>` : ''}` : ''}${o.slice(0, 2).map(x => `<div>${x.h ? `<a href="${x.h}">${esc(x.t)}</a>` : esc(x.t)}</div>`).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>` }
+const giftRow = (c, g) => { const o = origin(c); return `<div class="row task"><div style="flex:0 0 60px">${card(c, '', stages(c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(c.name)}</b> <span class="dim">${c.r} ${c.ty}</span>${g ? `<div style="color:var(--accent)">Com ela completa, passas mais ${g.wins.length} combate${g.wins.length === 1 ? '' : 's'} do que hoje</div>${g.only ? `<div class="dim">${g.only} desses não consegues só com as cartas da tua sequência.</div>` : ''}` : ''}${o.slice(0, 2).map(x => placeRow(x)).join('') || places(c).slice(0, 1).map(placeRow).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>` }
 const freeBox = p => {
   if (!p.gifts) return '<p class="dim">A testar também as cartas grátis que te faltam…</p>'
   const free = p.gifts.filter(g => byId.has(g.id) && !own[g.id])
@@ -437,7 +460,7 @@ function gratis() {
   view.innerHTML = `<p class="dim">Cartas UR e LR que se ganham sem summons e que ainda não tens. Toca numa para ver as medalhas.</p>
     ${part('g1', '🎁 Ajudam a passar o que falta', 'Os números são por carta e repetem-se entre elas: não se somam.', help.map(g => giftRow(byId.get(g.id), g)), true) || '<p class="box">Nenhuma te dá combates novos. As da tua sequência ajudam mais.</p>'}
     ${part('g2', '📚 Só para a coleção', 'Sozinhas, dão à tua box menos de 5 combates novos, ou nenhum.', can.map(c => giftRow(c)))}
-    ${part('g3', '❔ Sem origem conhecida', 'São grátis, mas a fonte não diz onde se ganham agora. Podem ser de eventos que já acabaram.', no.map(c => giftRow(c)))}`
+    ${part('g3', '🔒 Não se ganham agora', 'São grátis, mas o evento está fechado ou a fonte não diz onde se ganham.', no.map(c => giftRow(c)))}`
 }
 
 // Ordem por que compensa evoluir a box: { c, i, step, at, ok, wins, team }.
@@ -475,7 +498,7 @@ function showPlan(p) {
 
 function eventos() {
   const p = verdicts()
-  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento, fase ou inimigo" aria-label="Procurar evento"></div>${p ? '<p class="dim"><i class="dot passa"></i> passas tudo <i class="dot arriscado"></i> passas uma parte <i class="dot falha"></i> ainda não passas</p>' : ''}<div id="list"></div>`
+  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento, fase ou inimigo" aria-label="Procurar evento"></div>${p ? '<p class="dim"><i class="dot passa"></i> passas tudo <i class="dot arriscado"></i> passas uma parte <i class="dot falha"></i> ainda não passas</p>' : ''}${modeLinks()}<div id="list"></div>`
   // Cor do evento: só conta as fases com previsão.
   const dot = a => { const l = a.quests.map(x => beaten(`fase/${x.id}`) ? 'passa' : p?.now[`fase/${x.id}`]?.[0]).filter(Boolean), n = l.filter(v => v === 'passa').length; return l.length ? `<i class="dot ${n === l.length ? 'passa' : n || l.includes('arriscado') ? 'arriscado' : 'falha'}"></i> ` : '' }
   const draw = q => {
@@ -487,6 +510,84 @@ function eventos() {
   }
   $('#q').oninput = e => draw(e.target.value.trim().toLowerCase())
   draw('')
+}
+
+// ---- Ultimate Clash e Dokkan Frontier ----
+const until = d => new Date(d).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long' })
+const clashNow = () => { const c = db.modes.clash; return c && (!c.to || new Date(c.to) > Date.now()) ? c : null }
+const modeLinks = () => `<a class="box" href="#/clash"><b>🏟️ Ultimate Clash</b><div class="dim">${clashNow() ? `${clashNow().n}.ª edição, até ${until(clashNow().to)}` : 'Sem edição aberta neste momento'}</div></a>${db.modes.frontier.length ? `<a class="box" href="#/frontier"><b>🗺️ Dokkan Frontier</b><div class="dim">${db.modes.frontier.length} capítulos, ${db.modes.frontier.reduce((a, c) => a + c.nodes.length, 0)} nós</div></a>` : ''}`
+// Cartas UR e LR da box: só as prontas, ou todas como se estivessem completas.
+const modeUnits = full => inBox().filter(([c, o]) => ['UR', 'LR'].includes(c.r) && (full || !o.todo)).map(([c, o]) => unit(c, full ? maxed(c, o) : o, names))
+const fullBox = min => { const k = localStorage.getItem('modosTodas'); return k == null ? modeUnits(false).length < min : k === '1' }
+const fullSwitch = full => `<label class="box row"><span><b>Contar as minhas cartas como completas</b><span class="dim" style="display:block">${modeUnits(false).length} das ${modeUnits(true).length} cartas UR e LR estão prontas. As que ainda tens de evoluir aparecem marcadas.</span></span><input id="full" type="checkbox" ${full ? 'checked' : ''}></label>`
+const onFull = again => { $('#full').onchange = e => { localStorage.setItem('modosTodas', e.target.checked ? '1' : '0'); again() } }
+const modeCard = (u, label) => card(byId.get(u.id), u.own.todo ? '⬆ EVOLUIR' : label, u.own.todo ? undefined : art(byId.get(u.id)))
+const needBox = '<p class="empty">Marca as tuas cartas para eu montar as equipas.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'
+
+// Nomes que o kamigame usa, em japonês. Os que faltarem aparecem como estão na fonte.
+const FOE = { 天津飯: 'Tien', 栽培マン: 'Saibaiman', ビーデル: 'Videl', 悟飯悟天: 'Gohan & Goten (GT)', スラッグ: 'Lord Slug', ラディッツ: 'Raditz', ナッパ: 'Nappa', ベジータ: 'Vegeta', フリーザ: 'Frieza', セル: 'Cell', クウラ: 'Cooler', ブロリー: 'Broly', ベビー: 'Baby', 悟空: 'Goku', 孫悟空: 'Goku', トランクス: 'Trunks', ピッコロ: 'Piccolo', 魔人ブウ: 'Majin Buu', ジャネンバ: 'Janemba', ビルス: 'Beerus', ヒット: 'Hit', ジレン: 'Jiren' }
+// Combates já feitos nesta edição, por conta: { n, won: { inimigo: [ids das 7 cartas] } }. Uma edição nova começa do zero.
+const clashes = JSON.parse(localStorage.getItem('clash') ?? '{}')
+async function clash() {
+  const c = clashNow()
+  if (!c) { view.innerHTML = '<p class="empty">Não há Ultimate Clash aberto neste momento. Quando sair uma edição nova, aparece aqui sozinha.</p>'; return }
+  if (!inBox().length) { view.innerHTML = needBox; return }
+  if (clashes[current().id]?.n !== c.n) clashes[current().id] = { n: c.n, won: {} }
+  const st = clashes[current().id], save = () => { localStorage.setItem('clash', JSON.stringify(clashes)); clash() }, foes = c.foes?.length ? clashFoes(c.foes) : [], full = fullBox(35)
+  const nameOf = (e, i) => `Nível ${c.foes[i].lv}${c.foes[i].boss ? ' (boss)' : ''}: ${FOE[e.n] ?? e.n}`
+  view.innerHTML = `<div class="box"><b>${esc(c.name)}</b><div class="dim">${until(c.from)} a ${until(c.to)}</div><p>Cada equipa leva 7 cartas UR ou LR, sem amigo: o líder e o sublíder são teus e contam os dois. Quem combate já não volta a entrar, por isso reparto a tua box pelos inimigos, a começar pelo mais difícil.</p><p class="dim" style="margin-bottom:0">Não há itens nem Support Memories.</p></div>${fullSwitch(full)}
+    ${foes.length ? `<div id="fights">${foes.map((e, i) => `<div class="box" data-fight="${i}"><b>${esc(nameOf(e, i))}</b> <span class="dim" style="color:var(--${e.ty})">${e.cl} ${e.ty}</span><div class="dim">HP ${num(e.hp)} · ATK ${num(e.atk)}${c.foes[i].sup ? ` · super ${num(c.foes[i].sup)}` : ''}</div><div data-team><p class="dim">A montar…</p></div></div>`).join('')}</div>${Object.keys(st.won).length ? '<button id="again">Recomeçar esta edição</button>' : ''}
+    <p class="dim">Inimigos do <a style="color:inherit" href="https://kamigame.jp" target="_blank" rel="noopener">kamigame</a>, com valores aproximados. A DEF deles não está publicada: estimo-a igual ao ATK. A previsão não conta com a sorte nas esferas.</p>` : '<p class="box">Os inimigos desta edição ainda não estão publicados. A app volta a procurar três vezes por dia.</p>'}`
+  onFull(clash)
+  $('#again')?.addEventListener('click', () => { st.won = {}; save() })
+  const spent = new Set(Object.values(st.won).flat()), order = foes.map((_, i) => i).sort((a, b) => foes[b].atk - foes[a].atk)
+  let units = modeUnits(full).filter(u => !spent.has(u.id)), count = 0
+  for (const i of order) {
+    const box = view.querySelector(`[data-fight="${i}"] [data-team]`), done = st.won[i]
+    if (done) { box.innerHTML = `<p><span class="v passa">✓ Já passaste</span></p><div class="grid">${done.filter(id => byId.has(id)).map(id => card(byId.get(id), 'USADA')).join('')}</div>`; count++; continue }
+    await new Promise(r => setTimeout(r, 30))
+    if (!box.isConnected) return
+    const r = clashTeam(units, names, foes[i])
+    if (r.error) { box.innerHTML = `<p class="dim">${esc(r.error)}</p>`; continue }
+    const team = [...r.team, r.friend]
+    units = units.filter(u => !team.includes(u)); count++
+    box.innerHTML = `<p><span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span> <span class="dim">${r.sim.won ? `${r.sim.turns} turno${r.sim.turns === 1 ? '' : 's'} · HP mínimo ${Math.round(r.sim.margin * 100)}%` : `falta ${r.sim.why}`}</span></p><div class="grid">${team.map((u, k) => modeCard(u, k ? k === 6 ? 'SUBLÍDER' : '' : 'LÍDER')).join('')}</div><p class="dim">Líder: ${esc(r.team[0].name)}. Sublíder: ${esc(r.friend.name)}. Juntos nas rotações: ${r.rot.map(y => y.map(z => esc(z.u.name)).join(' + ')).join(' e ')}.</p><button data-win>Usei esta equipa e passei</button>`
+    box.querySelector('[data-win]').onclick = () => { st.won[i] = team.map(u => u.id); save() }
+  }
+  if (foes.length && $('#fights')) $('#fights').insertAdjacentHTML('afterend', `<p class="dim">${count * 7} cartas ao todo${count * 7 <= 49 ? ', dentro do limite de 49 da missão que dá Battlefield Memory' : ''}.</p>`)
+}
+
+// O que muda em cada nível de Intensity.
+const FX = [[/^Ki obtained -(\d+)/, 'recebes menos $1 de Ki'], [/^Evasion will be.*/, 'não dá para esquivar'], [/^Super Attack effects.*/, 'os efeitos dos super ataques não contam'], [/^Additional attacks.*/, 'sem ataques adicionais'], [/^Adds "All-Out.*/, 'ataque total: mais forte, acerta sempre e é eficaz contra todos os tipos'], [/^Critical hits.*/, 'sem críticos'], [/^Damage reduction rate -(\d+)%.*/, 'menos $1% de redução de dano'], [/^Guard will.*/, 'a guarda não funciona']]
+const fxText = d => { const f = FX.find(([re]) => re.test(d)); return f ? d.replace(f[0], f[1]) : tr(d) }
+// Missões dos nós, as formas que se repetem.
+const NODE = [[/^Clear Node \S+ within (\d+) turns?!?/, 'Passar em $1 turnos ou menos'], [/^Clear Node \S+ without any characters in Group A and Group B becoming LOST!?/, 'Passar sem perder nenhuma carta'], [/^Deal ([\d.]+) million or more damage with a single attack and clear Node \S+/, 'Fazer $1 milhões de dano num só ataque e passar'], [/^Clear Node \S+ (?:once )?with at least (\d+) (.+?) Ki Spheres collected!?/, 'Passar depois de apanhar $1 esferas $2'], [/^Clear Node \S+ (?:once )?with (?:at least )?(\d+) (".+?") Category characters on your team!?/, 'Passar com $1 cartas da categoria $2'], [/^Clear Node \S+ (?:once )?with at least (\d+) (.+?) Type characters on your team!?/, 'Passar com $1 cartas $2'],
+  [/^Clear Node \S+ (?:once )?with (?:\[.+?\] )?(.+?) on your team!?/, 'Passar com $1 na equipa'], [/^Activate (?:\[.+?\] )?(.+?)'s Active Skill (?:once )?and clear Node \S+/, 'Usar a Active Skill de $1 e passar'], [/^Clear Node \S+ using ONLY Super Attacks.*/, 'Passar só com super ataques, sem ataques normais (os adicionais não contam)'], [/^Clear Node \S+ without receiving any damage/, 'Passar sem sofrer dano'], [/^Activate an Active Skill at least (\d+) times and clear.*/, 'Usar Active Skills $1 vezes, de qualquer carta, e passar'], [/^Clear Node \S+ with at least 1 character who has a Skill Orb.*/, 'Passar com uma carta que tenha skill orbs nos espaços de ouro, prata e bronze'], [/^Deliver the final blow with (?:\[.+?\] )?(.+?)'s (.+?) in Node \S+/, 'Dar o golpe final com $2 de $1'], [/^Clear Node (\S+)!$/, 'Passar o nó $1']]
+const frontierNode = id => { for (const ch of db.modes.frontier) { const i = ch.nodes.findIndex(n => n.id === +id); if (i >= 0) return { ch, i, n: ch.nodes[i] } } }
+function frontier(id) {
+  const at = id && frontierNode(id)
+  if (id && !at) return missing()
+  if (!at) {
+    view.innerHTML = `<div class="box"><b>Como funciona</b><p>Levas dois grupos de 3 cartas. A carta mais à esquerda é a líder e só reforça o seu grupo. O grupo A entra primeiro, e podes trocar de grupo no início do turno.</p><p style="margin-bottom:0">Quanto mais tempo ficas com o mesmo grupo, mais ele se cansa. Trocar também baixa a Intensity do boss. Cada carta tem o seu HP, e só perdes quando as 6 caem.</p></div>${db.modes.frontier.map(ch => sect(`fr${ch.id}`, esc(ch.name), `${ch.nodes.length} nós`, ch.nodes.map(n => `<a class="box" href="#/frontier/${n.id}"><b>Nó ${esc(n.n)}</b> <span class="dim">${esc((n.rounds.at(-1) ?? []).map(e => e.n).slice(0, 2).join(', '))}</span></a>`).join(''))).join('')}`
+    return
+  }
+  const { ch, n } = at, full = fullBox(35), only = names.catSet.has(ch.name)
+  $('#title').textContent = `Nó ${n.n}`
+  const cat = { cats: [ch.name], names: [], types: [], cls: [], ids: n.req, n: 6, text: `Só personagens da categoria "${ch.name}"` }
+  const must = n.req.map(i => ({ cats: [], names: [], types: [], cls: [], ids: [i], n: 1, text: byId.get(i)?.name ?? '' })), units = modeUnits(full), lacking = n.req.filter(i => !own[i] && byId.has(i))
+  const ms = n.ms.map(m => ({ ...m, need: requirements(m.d.replace(/within|with a single/g, ''), names), lead: /as leader/.test(m.d) ? db.cards.find(c => m.d.includes(`[${c.title}]`))?.id : null })), extra = ms.flatMap(m => m.need), leader = ms.map(m => m.lead).find(i => i && own[i])
+  const nodeText = d => { const t = d.replace(/ (?:of|from) "[^"]+" in Dokkan Frontier/g, ''), f = !english && NODE.find(([re]) => re.test(t)); return f ? t.replace(f[0], f[1]).replace(/!$/, '') : tr(t) }
+  const said = m => m.lead ? `Usar ${byId.get(m.lead).name} como líder` : nodeText(m.d)
+  view.innerHTML = `<p class="dim">${esc(ch.name)}</p>${sect('frfoes', '👊 Inimigos', `${n.rounds.length} ronda${n.rounds.length === 1 ? '' : 's'}`, n.rounds.map((r, i) => `<b>Ronda ${i + 1}</b>${r.map(e => `<p><span style="color:var(--${e.ty})">●</span> ${esc(e.n)} <span class="dim">${e.cl} ${e.ty}</span><br><span class="dim">${e.sk.map(d => esc(tr(d))).join(' · ')}</span></p>`).join('')}`).join(''))}
+    ${n.fx.length ? `<div class="box"><b>🔥 Intensity do boss</b>${n.fx.map(([l, d]) => `<div>Nível ${l}: ${esc(fxText(d))}</div>`).join('')}<div class="dim">Troca de grupo para a baixar.</div></div>` : ''}
+    ${only || lacking.length || n.req.length ? `<div class="box"><b>Obrigatório</b>${only ? `<div>${esc(cat.text)}</div>` : ''}${n.req.map(i => `<div>${esc(byId.get(i)?.name ?? 'Carta')} ${own[i] ? '<span class="v passa">Tens</span>' : '<span class="v falha">Não tens</span>'}</div>`).join('')}</div>` : ''}
+    ${n.open.length ? `<div class="box"><b>🔓 Para abrir este nó</b>${n.open.map(d => `<div>${esc(nodeText(d))}</div>`).join('')}</div>` : ''}${ms.length ? `<div class="box"><b>${ms.length > 1 ? 'Missões' : 'Missão'} deste nó</b>${ms.map(m => `<div>${esc(said(m))}</div><div class="dim">${m.rw.map(([a, k]) => /[\u3040-\u30ff\u4e00-\u9fff]/.test(a) ? 'Visual especial de uma carta' : `${esc(a)} ×${k}`).join(' · ')}</div>`).join('')}</div>` : ''}${fullSwitch(full)}<div id="res"></div>`
+  onFull(() => frontier(id))
+  const base = [...(only ? [cat] : []), ...must.filter(r => own[r.ids[0]])], opt = { rounds: n.rounds }
+  let r = groups(units, names, { ...opt, need: [...base, ...extra], leader }), dropped = false
+  if (extra.length + (leader ? 1 : 0) && (r.error || r.missing.length || r.noLeader)) { const x = groups(units, names, { ...opt, need: base }); if (!x.error) { r = x; dropped = true } }
+  $('#res').innerHTML = r.error ? `<p class="empty">${esc(r.error)}</p>` : `${r.groups.map((g, k) => `<div class="box"><b>Grupo ${'AB'[k]}</b> <span class="dim">${k ? 'fica à espera' : 'entra primeiro'} · líder: ${esc(g[0].u.name)}</span><div class="grid">${g.map((x, i) => modeCard(x.u, i ? '' : 'LÍDER')).join('')}</div><table><tr><th>Carta</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${g.map(x => `<tr><td>${esc(x.u.name)}</td><td>${num(x.s.atk)}</td><td>${num(x.s.def)}</td><td>${Math.round(x.s.dr)}%</td></tr>`).join('')}</table></div>`).join('')}
+    <p class="dim">${dropped ? 'Com as tuas cartas não dá para cumprir também a missão, por isso esta equipa é só para passar o nó. ' : ''}Valores estimados ao 3.º turno. A fonte não dá o HP nem o ATK destes inimigos, por isso não prevejo se passas: escolho as cartas mais fortes contra os tipos deles.</p>`
 }
 
 function context(kind, id) {
@@ -682,8 +783,8 @@ function contas() {
 
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
 // Botão da barra de baixo a que cada ecrã pertence.
-const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano' }
-const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio' }
+const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'inicio', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.inicio

@@ -86,3 +86,16 @@ export function parseCard(md) {
     ...(Object.keys(other).length && { other }),
   }
 }
+
+// Inimigos do Ultimate Clash na página do kamigame (japonês): { n: edição, foes: [{ lv, boss, n, cl, ty, hp, atk, sup }] }. A página não dá a DEF.
+export function parseClash(html) {
+  const t = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '').replace(/<br[^>]*>|<\/(?:tr|td|th|p|div|li|h\d)>/g, '\n').replace(/<[^>]+>/g, '').replace(/\s*\n\s*/g, '\n')
+  const n = +t.match(/第(\d+)回ドッカン大乱戦が開催/)?.[1], table = t.match(/敵\/属性\n特徴\n([\s\S]*?)(?=\n敵\/属性\n|$)/)?.[1]
+  if (!n || !table) return null
+  // "1億4000万" → 140000000; num intervalo conta o valor mais alto.
+  const num = x => x.split(/[〜～~]/).map(v => (+(v.match(/([\d.]+)億/)?.[1] ?? 0) * 1e8) + (+(v.match(/([\d.]+)万/)?.[1] ?? v.match(/^約?([\d.]+)$/)?.[1] ?? 0) * 1e4)).reduce((a, b) => Math.max(a, b), 0)
+  const foes = [...table.matchAll(/レベル(\d)(\n?（BOSS）)?\n(\S+?)(超|極)(速|技|知|力|体)属性\n([\s\S]*?)HP約?(\S+)\n[\s\S]*?通常ATK(\S+)\n[\s\S]*?必殺ATK(\S+)/g)]
+    .map(m => ({ lv: +m[1], boss: !!m[2], n: m[3], cl: m[4] === '超' ? 'Super' : 'Extreme', ty: { 速: 'AGL', 技: 'TEQ', 知: 'INT', 力: 'STR', 体: 'PHY' }[m[5]], hp: num(m[7]), atk: num(m[8]), sup: num(m[9]) }))
+    .filter(e => e.hp && e.atk)
+  return { n, foes }
+}

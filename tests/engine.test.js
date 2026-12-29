@@ -192,3 +192,41 @@ test('cartas grátis: só ajudam as que dão combates novos, e nunca se misturam
   for (const g of list) { assert.ok(gift.some(u => u.id === g.id) && g.team.includes(g.id)); assert.ok(g.wins.every(k => p.now[k][0] !== 'passa')); assert.equal(g.team.filter(i => gift.some(u => u.id === i)).length, 1) }
   assert.deepEqual(gifts(p.miss, [], p.steps, names), [])
 })
+
+test('farm do super ataque: percentagem por forma, cópia a 100% e o que está aberto primeiro', async () => {
+  const { farm } = await import('../js/medalhas.js')
+  const c = { id: 9, free: true, path: ['A {8}'] }, a = { id: 3, free: true, path: ['B {1}'] }, b = { id: 6, free: true, path: [] }, paid = { id: 7, path: [] }
+  const of = new Map([[8, c], [9, c], [1, a], [2, a], [3, a], [6, b], [7, paid]]), at = k => k === a ? [{ on: 2 }] : k === b ? [{ on: 0 }] : []
+  const l = farm(c, { 8: 3, 9: 4, 1: 2, 2: 3, 3: 4, 6: 1, 7: 4 }, [0, 1, 5, 50, 100, 100], i => of.get(i), at)
+  assert.deepEqual(l.map(x => [x.c.id, x.on]), [[3, 2], [6, 0], [9, -1]])
+  assert.deepEqual(l[0].rates, [[2, 5, true], [3, 50, false], [4, 100, false]])
+  assert.deepEqual(l[2].rates, [[3, 100, true]])
+  // A forma que sai tem outro nome e não serve: só conta depois de acordar.
+  assert.deepEqual(farm(c, { 2: 3 }, [0, 1, 5, 50, 100, 100], i => of.get(i), at)[0].rates, [[3, 50, false]])
+})
+
+test('Ultimate Clash: lê os inimigos em japonês e faz equipas de 7 sem repetir personagens', async () => {
+  const { parseClash } = await import('../scripts/fyi.mjs'), { clashFoes, clashTeam } = await import('../js/engine.js')
+  const row = (a, b, hp, atk, sup) => `<tr><td>レベル${a}</td><td><p>${b}属性</p></td><td>【ギミック情報】<br>なし<br>・HP${hp}<br>・通常ATK${atk}<br>・必殺ATK${sup}</td></tr>`
+  const head = '<table><tr><th>レベル</th><th>敵/属性</th><th>特徴</th></tr>', page = `<h3>第112回ドッカン大乱戦が開催</h3>${head}${row(1, '天津飯超力', '約6000万', '約25万', '約65万')}${row('2<br>（BOSS）', 'スラッグ極速', '約3億6000万', '約45〜70万', '約135万')}</table>${head}${row(1, 'ナッパ極力', '約1億', '約23万', '約55万')}</table>`
+  const p = parseClash(page)
+  assert.equal(p.n, 112)
+  assert.deepEqual(p.foes, [{ lv: 1, boss: false, n: '天津飯', cl: 'Super', ty: 'STR', hp: 6e7, atk: 250000, sup: 650000 }, { lv: 2, boss: true, n: 'スラッグ', cl: 'Extreme', ty: 'AGL', hp: 3.6e8, atk: 700000, sup: 1350000 }])
+  assert.equal(parseClash('<p>outra coisa</p>'), null)
+  const units = read('cards').filter(c => c.r === 'LR').slice(0, 40).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names)), foe = clashFoes(p.foes)[0], a = clashTeam(units, names, foe), used = [...a.team, a.friend]
+  assert.equal(new Set(used.map(u => u.same)).size, 7); assert.equal(a.sim.verdict, 'passa')
+  const b = clashTeam(units.filter(u => !used.includes(u)), names, foe)
+  assert.ok([...b.team, b.friend].every(u => !used.includes(u)))
+  assert.ok(clashTeam(units.slice(0, 5), names, foe).error)
+})
+
+test('Frontier: dois grupos de 3, com as cartas e o líder pedidos', async () => {
+  const { groups } = await import('../js/engine.js')
+  const units = read('cards').filter(c => ['UR', 'LR'].includes(c.r)).slice(0, 200).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names)), cat = 'Movie Bosses'
+  const need = requirements(`Clear Node 1 with at least 3 "${cat}" Category characters on your team!`, names), boss = units.findLast(u => !u.catNames.includes(cat))
+  const g = groups(units, names, { need, leader: boss.id, rounds: [[{ ty: 'STR', cl: 'Extreme' }]] })
+  assert.deepEqual(g.groups.map(x => x.length), [3, 3]); assert.equal(new Set(g.team.map(u => u.same)).size, 6)
+  assert.ok(g.team.filter(u => u.catNames.includes(cat)).length >= 3); assert.equal(g.missing.length, 0)
+  assert.ok(!g.noLeader && g.groups.some(x => x[0].u.id === boss.id))
+  assert.ok(groups(units.slice(0, 4), names).error)
+})

@@ -1,6 +1,6 @@
-// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|origens|extra|retratos] (sem argumento: tudo)
+// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|origens|treino|modos|extra|retratos] (sem argumento: tudo)
 import fs from 'node:fs'
-import { get, part, props, parseCard } from './fyi.mjs'
+import { get, part, props, parseCard, parseClash } from './fyi.mjs'
 
 import { png } from './png.mjs'
 import { fingerprint } from '../js/retratos.js'
@@ -103,24 +103,78 @@ async function missions() {
   console.log(`grupos de missões ativos: ${out.length}`)
 }
 
-// Onde se ganha cada carta grátis UR e LR: loja (t), fases (d) e torneio (w). A fonte só o diz na primeira forma da carta.
+// Onde se ganha cada carta grátis: loja (t), fases (d: [fase, dificuldade, evento, nome, 1 se for do modo história]) e torneio (w). A fonte só o diz na primeira forma da carta.
 async function origens() {
-  const old = load('origens', {}), out = {}, list = load('cards', []).filter(c => c.free && ['UR', 'LR'].includes(c.r))
+  const old = load('origens', {}), out = {}, list = load('cards', []).filter(c => c.free && c.r !== 'N')
   const stale = new Set(list.filter(c => old[c.id]?.at < now - 7 * 864e5).sort((a, b) => old[a.id].at - old[b.id].at).slice(0, REVIEW).map(c => c.id))
   let n = 0
   for (const c of list) {
-    if (old[c.id] && !stale.has(c.id)) { out[c.id] = old[c.id]; continue }
+    if (old[c.id]?.d.every(x => x.length > 3) && !stale.has(c.id)) { out[c.id] = old[c.id]; continue }
     const p = await part(`characters/${c.path[0]?.match(/\{(\d+)\}/)?.[1] ?? c.id}`, 'Character/CharacterShow', 'character,dropRewardStages')
     const x = p?.character?.data ?? p?.character
     if (!x) { if (old[c.id]) out[c.id] = old[c.id]; continue }
     out[c.id] = {
       at: now, t: (x.treasure_exchanges ?? []).map(e => [flat(e.treasure_item.name), e.discounted_price ?? e.price, e.ends_at]),
-      d: [...new Map((p.dropRewardStages ?? []).map(s => [s.quest_id, [s.quest_id, s.difficulty]])).values()], ...(x.is_world_tournament_reward && { w: true }),
+      d: [...new Map((p.dropRewardStages ?? []).map(s => [s.quest_id, [s.quest_id, s.difficulty, flat(s.quest.area.name), flat(s.quest.name), +(s.quest.area.type !== 'Event')]])).values()], ...(x.is_world_tournament_reward && { w: true }),
     }
     if (++n % 25 === 0) { console.log(`origens lidas: ${n}`); save('origens', { ...old, ...out }) }
   }
   save('origens', out)
   console.log(`origens: ${Object.keys(out).length} (${n} lidas de novo)`)
+}
+
+// Que cartas sobem o super ataque de cada grupo UR/LR: { forma: raridade }. A percentagem depende da raridade com que se usa (rates: N, R, SR, SSR, UR, LR).
+async function treino() {
+  const old = load('treino', { g: {} }), g = {}, groups = new Map(load('cards', []).filter(c => ['UR', 'LR'].includes(c.r)).map(c => [c.same, c.id]))
+  const stale = new Set(Object.entries(old.g).sort((a, b) => a[1].at - b[1].at).slice(0, REVIEW).map(([k]) => +k))
+  let n = 0, rates = old.rates
+  for (const [same, id] of groups) {
+    if (old.g[same] && !(stale.has(same) && old.g[same].at < now - 864e5)) { g[same] = old.g[same]; continue }
+    const p = await part(`characters/${id}`, 'Character/CharacterShow', 'trainingPartners,trainingSuccessRates')
+    if (!p?.trainingPartners) { if (old.g[same]) g[same] = old.g[same]; continue }
+    rates = p.trainingSuccessRates?.rates_by_rarity ?? rates
+    g[same] = { at: now, f: Object.fromEntries(p.trainingPartners.map(x => [x.id, x.rarity])) }
+    if (++n % 25 === 0) { console.log(`treino lido: ${n}`); save('treino', { rates, g: { ...old.g, ...g } }) }
+  }
+  save('treino', { rates, g })
+  console.log(`treino: ${Object.keys(g).length} grupos (${n} lidos de novo)`)
+}
+
+// Dokkan Frontier (todos os capítulos) e a edição atual do Ultimate Clash. A fonte não dá HP, ATK nem DEF destes inimigos.
+async function modos() {
+  const old = load('modos', {}), xml = await get('sitemap.xml'), map = await get(xml.match(/https:\/\/dokkan\.fyi\/(\S*sitemap-dokkan-frontier\.xml)/)[1]), frontier = []
+  for (const path of [...new Set([...map.matchAll(/dokkan\.fyi\/(dokkan-frontier\/\d+\/chapters\/\d+)/g)].map(m => m[1]))]) {
+    const p = await props(path)
+    if (!p?.chapter) continue
+    let k = 0
+    const nodes = p.chapter.pages.flatMap(g => g.nodes).map(n => {
+      const text = [...n.missions, ...n.unlock_missions].map(m => flat(m.description)), said = flat(n.missions[0]?.description).match(/Node (\d+(?:-\d+)?)/)?.[1]
+      if (!n.is_special_node) k++
+      return {
+        id: n.id, n: said ?? (n.is_special_node ? `${k}-1` : `${k}`),
+        rounds: (n.enemy_information?.rounds ?? []).map(r => r.enemies.map(e => ({ n: flat(e.card.name), ty: e.card.type_text, cl: e.card.awakening_type_text, img: e.card.thumbnail_id, sk: e.skills.map(s => flat(s.description)) }))),
+        fx: n.intensity_effects.map(x => [x.level, flat(x.skill.description)]), req: n.required_characters.map(c => c.id), open: n.unlock_missions.map(m => flat(m.description)),
+        ms: n.missions.map(m => ({ id: m.id, d: flat(m.description), ch: m.characters.map(c => c.id), rw: m.rewards.map(r => [flat(r.item?.name ?? r.item?.type ?? r.item_type), r.quantity]) })),
+      }
+    })
+    frontier.push({ id: p.chapter.id, name: flat(p.chapter.name), series: flat(p.series.name), nodes })
+  }
+  if (!frontier.length) throw new Error('Dokkan Frontier sem capítulos')
+  const news = (await props('news')).announcements.data.find(x => /Ultimate Clash/i.test(x.title) && /\d+(?:st|nd|rd|th)/.test(x.title))
+  let clash = old.clash
+  if (news && news.id !== clash?.id) {
+    const body = (await props(`news/${news.id}`)).announcement.bodies.map(b => b.description ?? '').join(' ')
+    clash = { id: news.id, n: +news.title.match(/(\d+)(?:st|nd|rd|th)/)[1], name: flat(news.title), from: body.match(/data-game-time-from="([^"]+)"/)?.[1] ?? news.start_at, to: body.match(/data-game-time-to="([^"]+)"/)?.[1] ?? null, img: news.banner }
+  }
+  // Os inimigos de cada edição vêm do kamigame (o robots.txt autoriza). Se ainda não tiver esta edição, fica sem eles e tenta na próxima.
+  if (clash) {
+    const html = await fetch('https://kamigame.jp/' + ['ドッカンバトル', 'イベント', 'バーチャルドッカン大乱戦', 'バーチャルドッカン大乱戦ver2.html'].map(encodeURIComponent).join('/'), { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; dokkan-equipas; personal fan tool)' }, signal: AbortSignal.timeout(30000) }).then(r => r.ok ? r.text() : '').catch(() => '')
+    const page = parseClash(html)
+    if (page?.n === clash.n && page.foes.length) clash = { ...clash, foes: page.foes }
+    else console.log(`Ultimate Clash ${clash.n}: inimigos ${clash.foes ? 'mantidos' : 'ainda por publicar'}`)
+  }
+  save('modos', { frontier, clash })
+  console.log(`Frontier: ${frontier.length} capítulos, ${frontier.reduce((a, c) => a + c.nodes.length, 0)} nós; Ultimate Clash: ${clash?.n ?? 'nenhum'} (${clash?.foes?.length ?? 0} inimigos)`)
 }
 
 async function extra() {
@@ -147,7 +201,7 @@ async function retratos() {
   console.log(`retratos: ${ids.length} (${ids.length - old.ids.length} novos)`)
 }
 
-const jobs = { cards, events, zbattles, missions, origens, extra, retratos }, only = process.argv.slice(2)
+const jobs = { cards, events, zbattles, missions, origens, treino, modos, extra, retratos }, only = process.argv.slice(2)
 for (const [name, job] of Object.entries(jobs)) {
   if (only.length && !only.includes(name)) continue
   // Uma fonte com erro não pode estragar nem parar as restantes: os dados anteriores ficam.

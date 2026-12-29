@@ -544,3 +544,56 @@ export function calibrate(games) {
   const hit = k => games.filter(g => simulate(g.res, harder(g.phases, k)).won === g.won).length
   return [1, 0.9, 1.1, 0.8, 1.2, 0.7, 1.35, 0.6, 1.5].reduce((best, k) => hit(k) > hit(best) ? k : best)
 }
+
+// ---- Ultimate Clash ----
+// Inimigos da edição prontos a simular. A página não dá a DEF: conto com uma igual ao ATK, acima do normal nos outros eventos.
+export const clashFoes = l => l.map(e => ({ n: e.n, ty: e.ty, cl: e.cl, hp: e.hp, atk: e.atk, def: e.atk, sa: e.sup ? (e.sup / e.atk - 1) * 100 : 0, sk: [] }))
+
+// Equipa de 7 cartas da box para um inimigo: 6 mais o sublíder, que faz de amigo e também dá a sua líder.
+export function clashTeam(units, names, foe) {
+  let best = null
+  const list = options(units, names, { phases: [foe] }).filter(r => !r.error)
+  for (const r of list.slice(0, 3)) {
+    const subs = units.filter(u => !r.team.some(x => x.same === u.same))
+      .map(u => ({ u, v: r.team.reduce((a, x) => { const b = boost(u.leader, x); return a + b.atk + b.def }, 0) + 60 * averages(u, MODES.bal, null, (x => { const b = boost(r.leader.leader, x); return { hp: b.hp, atk: b.atk, def: b.def } })(u)).score }))
+      .sort((a, b) => b.v - a.v).slice(0, 10)
+    for (const { u } of subs) { const c = compose(r.team, names, u), sim = simulate(c, [foe]); if (!best || sim.rank - sim.turns / 200 > best.sim.rank - best.sim.turns / 200) best = { ...c, sim } }
+  }
+  return best ?? { error: 'As cartas que sobram não chegam para uma equipa de 7.' }
+}
+
+// ---- Dokkan Frontier ----
+// Dois grupos de 3. O líder de cada grupo (à esquerda) só reforça o seu grupo, e não há amigo.
+// shortcut: a fonte não dá HP, ATK nem DEF destes inimigos, por isso escolhe pela força das cartas e pelo tipo; simular quando houver valores.
+export function groups(units, names, { rounds = [], need = [], leader } = {}) {
+  const foes = rounds.flatMap((r, i) => r.map(e => ({ e, w: i === rounds.length - 1 ? 2 : 1 }))), total = foes.reduce((a, f) => a + f.w, 0) || 1
+  const pool = units.filter(u => need.every(r => r.n < 6 || meets(u, r)))
+  if (new Set(pool.map(u => u.same)).size < 6) return { error: `Só tens ${pool.length} carta${pool.length === 1 ? '' : 's'} que podem entrar aqui. São precisas 6 personagens diferentes.` }
+  const type = u => foes.reduce((a, { e, w }) => a + w * ((ADV[u.ty] === e.ty ? 0.35 : ADV[e.ty] === u.ty ? -0.35 : 0) + (e.cl !== u.cl ? 0.1 : 0)), 0) / total
+  const by = l => u => { const b = boost(l.leader, u); return { hp: b.hp, atk: b.atk, def: b.def } }, some = need.filter(r => r.n < 6)
+  const solo = new Map(pool.map(u => [u, averages(u, MODES.bal, null, { hp: 0, atk: 0, def: 0 }).score + type(u)])), good = [...pool].sort((a, b) => solo.get(b) - solo.get(a)).slice(0, 90)
+  const wanted = [...new Set(some.flatMap(r => [...pool].filter(u => meets(u, r)).sort((a, b) => solo.get(b) - solo.get(a)).slice(0, 5)))], field = [...new Set([...good, ...wanted, ...pool.filter(u => u.id === leader)])]
+  const gain = (l, u) => { const b = by(l)(u); return solo.get(u) + 1.1 * Math.log2((1 + b.atk / 100) * (1 + b.def / 100)) }
+  const leads = field.map(l => ({ l, v: gain(l, l) + field.filter(u => u.same !== l.same).map(u => gain(l, u)).sort((a, b) => b - a).slice(0, 2).reduce((a, b) => a + b, 0) })).sort((a, b) => b.v - a.v)
+  const trios = []
+  for (const { l } of leads.filter((x, i) => i < 16 || x.l.id === leader || (i < 50 && wanted.includes(x.l)))) {
+    const lead = by(l), score = new Map(field.map(u => [u, averages(u, MODES.bal, null, lead(u)).score + type(u)])), c = field.filter(u => u.same !== l.same).sort((a, b) => score.get(b) - score.get(a)), near = [...new Set([...c.slice(0, 14), ...wanted.filter(u => u.same !== l.same)])]
+    const tie = (a, b) => { const k = sharedLinks(a, b, names); return k.ki * 0.25 + (k.atk + k.def) / 80 }
+    for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) if (near[i].same !== near[j].same) {
+      const t = [l, near[i], near[j]], links = [tie(t[0], t[1]), tie(t[0], t[2]), tie(t[1], t[2])]
+      trios.push({ t, v: t.reduce((a, u) => a + score.get(u), 0) + links.reduce((a, b) => a + b, 0), has: some.map(r => t.filter(u => meets(u, r)).length) })
+    }
+  }
+  trios.sort((a, b) => b.v - a.v)
+  const keep = [...new Set([...trios.slice(0, 400), ...some.flatMap((_, k) => trios.filter(x => x.has[k]).slice(0, 80)), ...trios.filter(x => x.t[0].id === leader).slice(0, 60)])]
+  let best = null
+  for (let i = 0; i < keep.length; i++) for (let j = i + 1; j < keep.length; j++) {
+    const a = keep[i], b = keep[j], v = a.v + b.v - 100 * some.reduce((s, r, k) => s + Math.max(0, r.n - a.has[k] - b.has[k]), 0) - (leader && a.t[0].id !== leader && b.t[0].id !== leader ? 100 : 0)
+    if ((!best || v > best.v) && !a.t.some(u => b.t.some(y => y.same === u.same))) best = { v, a, b }
+  }
+  if (!best) return { error: 'As tuas cartas não chegam para dois grupos sem personagens repetidas.' }
+  // Entra primeiro o grupo que mais aguenta logo no 1.º turno.
+  const wall = ({ t }) => t.reduce((s, u) => { const x = at(u, 1, t, by(t[0])(u)); return s + x.def / Math.max(0.1, 1 - x.dr / 100) }, 0)
+  const two = [best.a, best.b].sort((x, y) => wall(y) - wall(x)).map(x => x.t), team = two.flat()
+  return { groups: two.map(t => t.map(u => ({ u, s: at(u, 3, t, by(t[0])(u)) }))), team, missing: [...some.filter(r => team.filter(u => meets(u, r)).length < r.n)], noLeader: !!leader && !two.some(t => t[0].id === leader) }
+}
