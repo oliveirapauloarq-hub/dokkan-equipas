@@ -33,7 +33,7 @@ async function load() {
   // Prémios de missões que são cartas: a fonte só dá o número da primeira forma.
   const first = new Map(cards.flatMap(c => [c.id, ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => +m[1]))].map(i => [i, c])))
   db.given = new Map()
-  for (const g of db.missions) for (const m of g.list) for (const x of m.rw) if (x[2]) { const c = first.get(x[2]); x[0] = c?.name ?? 'Carta'; if (c) db.given.set(c.id, [...(db.given.get(c.id) ?? []), m]) }
+  for (const g of db.missions) for (const m of g.list) for (const x of m.rw) if (x[2]) { const c = first.get(x[2]); x[0] = c?.name ?? ([1002630, 1002640, 1002650, 1005480].includes(x[2]) ? 'Estátua do Hercule (Zeni)' : 'Carta'); if (c) db.given.set(c.id, [...(db.given.get(c.id) ?? []), m]) }
   useFoes(); tune(); count(); route()
 }
 
@@ -346,7 +346,9 @@ function refresh() {
   const mine = inBox(), mark = stamp(), id = current().id
   if (worker?.mark === mark && worker.id === id) return
   worker?.terminate(); worker = null
-  if (mine.length < 6 || verdicts()?.gifts || broken === mark) return
+  const p = verdicts()
+  // Se a app fechou antes de testar as cartas grátis, só as volta a testar nos ecrãs que as mostram.
+  if (mine.length < 6 || (p && (p.gifts || !/^#\/(plano|gratis)/.test(location.hash))) || broken === mark) return
   const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.flatMap(z => z.senemy ? [`z/${z.id}`, `zn/${z.id}`] : [`z/${z.id}`])]
   const fights = [...new Set(all)].map(key => ({ key, x: context(...key.split('/')) })).filter(f => f.x.phases.length).map(({ key, x }) => ({ key, phases: harder(x.phases, factor), need: x.rules.flatMap(r => requirements(r, names)), ban: x.rules.flatMap(r => [...(banned(r) ?? [])]) }))
   const w = worker = Object.assign(new Worker('js/calculo.js', { type: 'module' }), { mark, id })
@@ -416,7 +418,7 @@ function plano() {
 function origin(c) {
   const f = db.from[c.id] ?? {}, soon = d => !d || new Date(d.replace(' ', 'T') + 'Z') > Date.now()
   const quests = (f.d ?? []).flatMap(([id, diff]) => db.events.flatMap(a => a.quests.filter(q => q.id === id).map(q => ({ t: `Ganha-se em ${a.name}: ${q.name} (${diff})`, h: `#/equipa/fase/${id}` }))))
-  return [...quests, ...(db.given.get(c.id) ?? []).slice(0, 2).map(m => ({ t: `Missão: ${short(m)}`, h: `#/equipa/missao/${m.id}` })),
+  return [...quests, ...(db.given.get(c.id) ?? []).slice(0, 2).map(m => ({ get t() { const x = context('missao', m.id)?.stage; return `Missão${x ? ` em ${x}` : ''}: ${short(m)}` }, h: `#/equipa/missao/${m.id}` })),
     ...(f.t ?? []).filter(x => soon(x[2])).sort((a, b) => a[1] - b[1]).slice(0, 1).map(([n, k]) => ({ t: `Troca na loja da Baba por ${k.toLocaleString('pt-PT')} × ${n}` })), ...(f.w ? [{ t: 'Prémio do World Tournament' }] : [])]
 }
 const wanted = () => db.cards.filter(c => c.free && ['UR', 'LR'].includes(c.r) && !own[c.id])
