@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0d1220">
+<meta name="theme-color" content="#07102e">
 <title>Dokkan Equipas</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
@@ -11,10 +11,12 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header><button id="back" aria-label="Voltar" hidden>‹</button><h1 id="title">Dokkan Equipas</h1><a id="count" href="#/contas"></a></header>
+<svg hidden><symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 4l9 7M6 9v11h12V9M10 20v-6h4v6"/></symbol><symbol id="i-team" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3.2"/><circle cx="4.8" cy="10" r="2.2"/><circle cx="19.200" cy="10" r="2.2"/><path d="M6.500 20c0-4 2.200-6.500 5.500-6.500s5.500 2.500 5.500 6.500M1.500 18c0-2.500 1.200-4 3.300-4M22.500 18c0-2.500-1.200-4-3.300-4"/></symbol><symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.700 5.800 6.300.7-4.700 4.300 1.300 6.200L12 16.900 6.400 20l1.300-6.200L3 9.500l6.300-.7z"/></symbol><symbol id="i-medal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l4 7 4-7"/><circle cx="12" cy="15.500" r="5.500"/><path d="M12 13v5"/></symbol><symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol><symbol id="i-cup" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500c0 3 1.500 5 4 5M17 6h3.500c0 3-1.500 5-4 5M12 15v5M8 20h8"/></symbol><symbol id="i-find" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/></symbol><symbol id="i-cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.500"/></symbol></svg>
+<header><h1 id="title">Dokkan Equipas</h1><a id="count" href="#/contas"></a><div id="tools"></div></header>
 <main id="view" tabindex="-1"><p class="empty">A carregar as cartas…</p></main>
+<div id="foot"><button id="back" aria-label="Voltar" hidden>‹‹‹</button><div id="mid"></div></div>
 <nav aria-label="Principal">
-<a href="#/inicio"><b>🏠</b>Início</a><a href="#/eventos"><b>⚔️</b>Eventos</a><a href="#/missoes"><b>🎯</b>Missões</a><a href="#/cartas"><b>🃏</b>Cartas</a><a href="#/mais"><b>☰</b>Mais</a>
+<a href="#/inicio"><b><svg aria-hidden="true"><use href="#i-home"/></svg></b>Home</a><a href="#/cartas"><b><svg aria-hidden="true"><use href="#i-team"/></svg></b>Team</a><a href="#/novidades"><b><svg aria-hidden="true"><use href="#i-star"/></svg></b>Summon</a><a href="#/plano"><b><svg aria-hidden="true"><use href="#i-medal"/></svg></b>Medalhas</a><a href="#/mais"><b><svg aria-hidden="true"><use href="#i-menu"/></svg></b>Menu</a>
 </nav>
 <script type="module" src="js/app.js"></script>
 </body>
