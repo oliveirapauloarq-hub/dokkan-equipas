@@ -41,3 +41,21 @@ export function where(step, map, id) {
   }
   return { list: [...list, ...rest], main: list.length, lost }
 }
+
+// Passos que fazem a própria carta (Z-Awakening e Dokkan). Os seguintes são o EZA, o Super EZA ou outra carta.
+const own = (list, c) => list.findLastIndex(x => x.id === c.id) + 1
+
+// Quantos passos já estão feitos.
+export function progress(list, c, o) {
+  const n = own(list, c), i = list.findIndex(x => x.kind === o?.form)
+  return !o ? 0 : i >= 0 ? i + 1 : o.todo ? Math.min(o.step ?? 0, n) : n
+}
+
+// Forma da carta antes de um passo; null enquanto ainda não chegou à evolução final.
+export const before = (list, c, i) => i < own(list, c) ? null : list.slice(0, i).findLast(x => x.kind === 'eza' || x.kind === 'seza')?.kind ?? 'base'
+
+// Carta marcada com os primeiros `done` passos feitos.
+export function advance(list, c, o, done) {
+  const { todo, step, ...rest } = o, form = before(list, c, done)
+  return form ? { ...rest, form } : { ...rest, form: 'base', todo: true, step: done }
+}

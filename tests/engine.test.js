@@ -121,3 +121,15 @@ test('vídeo da box: segue a lista a deslizar e avisa quando salta depressa dema
   assert.equal(slow.lost, 0); assert.deepEqual([...new Set(slow.cells.map(c => c.i))].sort((a, b) => a - b), Array.from({ length: 60 }, (_, k) => k * 3))
   const fast = follow(px, count); fast.feed(frame(0)); fast.feed(frame(1700)); assert.equal(fast.lost, 1)
 })
+
+test('a sequência de medalhas nunca conta com a carta já evoluída', async () => {
+  const { steps, progress, before, advance } = await import('../js/medalhas.js')
+  const c = read('cards').find(x => x.id === 1011721), list = steps(c.path)
+  assert.deepEqual(list.map(x => x.kind), ['z', 'dokkan', 'dokkan', 'eza', 'seza'])
+  assert.deepEqual(list.map((_, i) => before(list, c, i)), [null, null, null, 'base', 'eza'])
+  let o = { form: 'base', dupes: 2, todo: true }
+  for (let i = 0; i <= 5; i++) { o = advance(list, c, o, i); assert.equal(progress(list, c, o), i); assert.equal(!!o.todo, i < 3) }
+  assert.deepEqual(o, { form: 'seza', dupes: 2 })
+  assert.equal(progress(list, c, undefined), 0)
+  assert.equal(progress(list, c, { form: 'base', todo: true, step: 99 }), 3)
+})

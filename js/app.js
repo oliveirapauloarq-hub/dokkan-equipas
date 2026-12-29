@@ -1,6 +1,6 @@
 import { pt } from './pt.js'
 import { readEnemies } from './inimigos.js'
-import { steps, sources, where } from './medalhas.js'
+import { steps, sources, where, progress, before, advance } from './medalhas.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
 import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, harder, calibrate } from './engine.js'
 
@@ -49,7 +49,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([own, foes, factor, (db.meta.at ?? '').slice(0, 10)])) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 const badge = (key, p) => { const v = p?.now[key]; return `${beaten(key) ? '<span class="v passa">✓ Já passaste</span>' : ''}${v ? ` <span class="v ${v[0]}">${v[0] !== 'passa' && v[1] === 'passa' ? '⬆ Passa se completares cartas' : VERDICT[v[0]]}</span>` : ''}` }
 const count = () => { $('#count').textContent = `${current().name} · ${Object.keys(own).length}` }
@@ -187,7 +187,7 @@ async function readShots(files) {
   $('#drop').onclick = cartas
   if (all.length) $('#keep').onclick = () => {
     const ids = q => new Set([...view.querySelectorAll(q)].map(e => +e.value)), wrong = ids('#new input:not(:checked)'), trained = ids('#ask input:checked')
-    for (const x of fresh) if (!wrong.has(x.c.id)) own[x.c.id] = { form: 'base', dupes: 0, ...(x.ready || trained.has(x.c.id) ? {} : { todo: true }) }
+    for (const x of fresh) if (!wrong.has(x.c.id)) own[x.c.id] = { form: 'base', dupes: 0, ...(x.ready || trained.has(x.c.id) ? {} : { todo: true, ...(x.final ? { step: 99 } : {}) }) }
     for (const x of [...up, ...ask]) if (own[x.c.id] && (x.ready || trained.has(x.c.id))) delete own[x.c.id].todo
     saveOwn(); cartas()
   }
@@ -209,13 +209,22 @@ function medalhas(c) {
   const list = steps(c.path)
   if (!list.length) return ''
   medalMap ??= sources(db.events, db.zb, db.missions)
-  const p = verdicts(), o = own[c.id]
-  const fight = (s, one) => `<a class="box" href="#/equipa/${s.key}"><b>${esc(s.name)}</b> <span class="dim">${esc(s.diff ?? '')}</span><div class="dim">${one ? '' : s.gives.map(([n, l]) => esc(medal(n)) + (l ? ` a partir do nível ${l}` : '')).join(' · ')}</div>${badge(s.key, p)}<div style="color:var(--accent)">Ver a equipa para passar ›</div></a>`
-  return `<details class="box" ${o && undone(c, o) ? 'open' : ''}><summary><b>🏅 Medalhas para evoluir</b> <span class="dim">${list.map(x => x.name).join(' · ')}</span></summary>${list.map(x => {
+  const p = verdicts(), o = own[c.id], done = progress(list, c, o)
+  // Cartas a completar antes, quando o combate ainda não passa com as que estão prontas.
+  const first = key => {
+    const team = p?.now[key]?.[0] !== 'passa' && p?.steps.find(x => x.wins.includes(key))?.team
+    const need = team ? [...new Set(team)].filter(i => own[i] && undone(byId.get(i), own[i])) : []
+    return need.length && !need.includes(c.id) ? `<details><summary>Completa antes ${need.length === 1 ? 'esta carta' : `estas ${need.length} cartas`}</summary><div class="grid">${need.map(i => card(byId.get(i))).join('')}</div></details>` : ''
+  }
+  const fight = (s, i) => { const v = p?.now[s.key]?.[0]; return `<a class="box" href="#/equipa/${s.key}/${c.id}/${i}"><b>${esc(s.name)}</b> <span class="dim">${esc(s.diff ?? '')}</span><div class="dim">${s.gives.map(([n, l]) => esc(medal(n)) + (l ? ` a partir do nível ${l}` : '')).join(' · ')}</div>${beaten(s.key) ? '<span class="v passa">✓ Já passaste</span>' : v ? `<span class="v ${v}">${VERDICT[v]}</span>` : ''}<div style="color:var(--accent)">Ver a equipa para passar ›</div></a>${first(s.key)}` }
+  return `<details class="box" ${o && done < list.length ? 'open' : ''}><summary><b>🏅 Medalhas para evoluir</b> <span class="dim">${done < list.length ? `passo ${done + 1} de ${list.length}` : 'tudo feito'}</span></summary>
+    <p class="dim">Segue os passos por ordem. A equipa de cada um só usa cartas que já tens prontas, e esta carta como estará nessa altura.</p>${p || !o ? '' : '<p><a style="color:var(--accent)" href="#/plano">Calcular com a box de hoje o que já passas ›</a></p>'}${list.map((x, i) => {
     const { list: at, main: few, lost } = where(x, medalMap, c.id), top = Math.max(few, Math.min(3, at.length)), main = at.slice(0, top), rest = at.slice(top, top + 20)
-    return `<h3>${x.name}${x.to ? ` <span class="dim">${esc(x.to)}</span>` : ''}</h3>${x.medals.length ? `<div class="chips">${x.medals.map(([n, k]) => `<span>${esc(medal(n))} <b>×${k}</b></span>`).join('')}</div>` : '<p class="dim">Não precisa de medalhas.</p>'}
-      ${main.map(s => fight(s)).join('')}${rest.length ? `<details><summary>Mais ${at.length - top} sítio${at.length - top > 1 ? 's' : ''}</summary>${rest.map(s => fight(s)).join('')}${at.length > top + 20 ? `<p class="dim">e mais ${at.length - top - 20}</p>` : ''}</details>` : ''}
-      ${lost.length ? `<p class="dim">Sem combate nem missão na fonte neste momento: ${lost.map(n => esc(medal(n))).join(', ')}. Pode ser de um evento que já saiu, de um torneio ou de uma loja do jogo.</p>` : ''}`
+    const other = ['z', 'dokkan'].includes(x.kind) && x.id !== c.id && i >= list.findLastIndex(y => y.id === c.id) + 1
+    return `<details ${i === done ? 'open' : ''}><summary><b>${i < done ? '✓' : `${i + 1}.`} ${x.name}</b> <span class="dim">${i < done ? 'feito' : i === done ? 'agora' : 'depois'}${x.to ? ` · ${esc(x.to)}` : ''}</span></summary>${x.medals.length ? `<div class="chips">${x.medals.map(([n, k]) => `<span>${esc(medal(n))} <b>×${k}</b></span>`).join('')}</div>` : '<p class="dim">Não precisa de medalhas.</p>'}
+      ${main.map(s => fight(s, i)).join('')}${rest.length ? `<details><summary>Mais ${at.length - top} sítio${at.length - top > 1 ? 's' : ''}</summary>${rest.map(s => fight(s, i)).join('')}${at.length > top + 20 ? `<p class="dim">e mais ${at.length - top - 20}</p>` : ''}</details>` : ''}
+      ${lost.length ? `<p class="dim">Sem combate nem missão na fonte neste momento: ${lost.map(n => esc(medal(n))).join(', ')}. Pode ser de um evento que já saiu, de um torneio ou de uma loja do jogo.</p>` : ''}
+      ${other ? (byId.has(x.id) ? `<p><a style="color:var(--accent)" href="#/carta/${x.id}">Ver a carta evoluída ›</a></p>` : '') : o && i === done ? `<button class="main" data-step="${i + 1}">✓ Já fiz este passo${x.kind === 'eza' || x.kind === 'seza' || x.id === c.id ? ' e a carta está treinada' : ''}</button>` : o && i === done - 1 ? `<button data-step="${i}">Anular este passo</button>` : ''}</details>`
   }).join('')}</details>`
 }
 
@@ -242,7 +251,8 @@ function carta(id) {
     $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
     $('#own').onclick = () => { if (own[id]) delete own[id]; else own[id] = { form, dupes: 0 }; saveOwn(); draw() }
     view.querySelectorAll('[data-form]').forEach(b => b.onclick = () => { form = b.dataset.form; if (own[id]) { own[id].form = form; saveOwn() } draw() })
-    $('#todo')?.addEventListener('change', e => { if (e.target.checked) own[id].todo = true; else delete own[id].todo; saveOwn() })
+    $('#todo')?.addEventListener('change', e => { if (e.target.checked) own[id].todo = true; else delete own[id].todo; saveOwn(); draw() })
+    view.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { own[id] = advance(steps(c.path), c, own[id], +b.dataset.step); form = own[id].form; saveOwn(); draw() })
     view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { own[id].dupes = +b.dataset.d; saveOwn(); draw() })
   }
   draw()
@@ -357,9 +367,11 @@ async function readFoes(files, stage, done) {
   }
 }
 
-async function equipa(kind, id) {
+// cardId e step: equipa para as medalhas de um passo dessa carta, que ainda não pode contar com ela evoluída.
+async function equipa(kind, id, cardId, step) {
   const x = context(kind, id)
   if (!x) return missing()
+  const goal = byId.get(+cardId), path = goal && steps(goal.path)[step] ? steps(goal.path) : null
   $('#title').textContent = x.title
   const need = x.rules.flatMap(r => requirements(r, names, x.mission && r === x.rules.at(-1) ? x.mission.ch : [])), out = new Set(x.rules.flatMap(r => [...(banned(r) ?? [])]))
   const items = x.rules.find(r => /Support Items? are|types of Support Items/i.test(r)), noMem = x.rules.some(r => /Support Memor\w+ (?:are|is|can)(?:not| not)/i.test(r))
@@ -370,10 +382,11 @@ async function equipa(kind, id) {
   view.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => location.replace(`#/equipa/${b.dataset.kind}/${id}`))
   if ($('#foe')) {
     $('#foe').onclick = () => $('#foeShots').click()
-    $('#foeShots').onchange = e => { if (e.target.files.length) readFoes([...e.target.files], x.stageId, () => equipa(kind, id)) }
+    $('#foeShots').onchange = e => { if (e.target.files.length) readFoes([...e.target.files], x.stageId, () => equipa(kind, id, cardId, step)) }
   }
-  const all = localStorage.getItem('todo') === '1', mine = inBox(), waiting = mine.filter(([c, o]) => undone(c, o)).length
-  if (waiting && !x.whole) {
+  const all = !path && localStorage.getItem('todo') === '1', at = path && before(path, goal, +step), mine = path ? [...inBox().filter(([c]) => c !== goal), ...(at ? [[goal, { form: at, dupes: own[goal.id]?.dupes ?? 0 }]] : [])] : inBox(), waiting = mine.filter(([c, o]) => undone(c, o)).length
+  if (path) view.insertAdjacentHTML('afterbegin', `<div class="box"><b>Passo ${+step + 1} de ${path.length}: ${path[step].name}</b><div class="dim">${esc(goal.name)} · ${at ? `se entrar, conta como ${FORM[at]}, ainda sem este passo` : 'fica fora da equipa, porque ainda não está evoluída'}. As outras são só as que tens prontas hoje.</div></div>`)
+  if (waiting && !x.whole && !path) {
     view.insertAdjacentHTML('afterbegin', `<label class="box row"><span><b>Contar as minhas cartas como completas</b><span class="dim" style="display:block">${waiting} estão por evoluir, treinar ou fazer EZA. Liga para veres se o teu plantel chega.</span></span><input id="all" type="checkbox" ${all ? 'checked' : ''}></label>`)
     $('#all').onchange = e => { localStorage.setItem('todo', e.target.checked ? '1' : '0'); equipa(kind, id) }
   }
