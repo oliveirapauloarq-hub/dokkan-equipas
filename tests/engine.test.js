@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, given, at, unit, build, simulate, forms, potential, linkFx, clashTeam } from '../js/engine.js'
+import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, given, at, unit, build, simulate, forms, potential, linkFx, clashTeam, training } from '../js/engine.js'
 import { index, match, linksIn } from '../js/captar.js'
 import { mission, leftover } from '../js/missoes.js'
 import { parseCard } from '../scripts/fyi.mjs'
@@ -277,4 +277,12 @@ test('dicas: cada uma aponta para um texto e uma fonte', () => {
 test('missões e regras saem em português', () => {
   const all = [...read('missions').flatMap(g => g.list.map(m => m.d || m.n)), ...read('events').flatMap(a => a.quests.flatMap(q => q.req.map(r => r[0])))]
   assert.ok(all.filter(t => leftover(mission(t))).length < all.length * 0.03)
+})
+
+test('treino de links: seis cartas diferentes e links bem contados', () => {
+  const c = (id, links, same = id) => ({ id, same, links }), pool = [c(1, [1, 2, 3]), c(2, [1, 2, 3]), c(3, [1, 2, 3], 2), c(4, [4, 5]), c(5, [4, 5]), c(6, [1, 4]), c(7, [2, 5]), c(8, [9])]
+  const t = training(pool, { 1: 10 })
+  assert.equal(t.team[0].id, 1); assert.equal(new Set(t.team.map(x => x.same)).size, 6); assert.ok(!t.team.some(x => x.id === 8))
+  assert.deepEqual(t.lit, [3, 3, 2, 2, 2, 2])
+  assert.equal(training(pool.slice(0, 6)), null)
 })

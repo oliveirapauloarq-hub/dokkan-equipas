@@ -78,6 +78,11 @@ public class Bola extends Service {
     }
 
     // ---- bola ----
+    /** Parada, deixa ver o jogo por trás; ao toque, fica com a cor cheia. */
+    private static final float PARADA = .5f;
+    private final Runnable apagar = () -> cor(PARADA);
+    private void cor(float a) { if (bola != null) { onde.alpha = a; janelas.updateViewLayout(bola, onde); } }
+
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private void mostrar() {
@@ -91,6 +96,7 @@ public class Bola extends Service {
         };
         bola.setContentDescription("Abrir o Dokkan Equipas");
         onde = new WindowManager.LayoutParams(lado, lado, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        onde.alpha = PARADA;
         onde.gravity = Gravity.TOP | Gravity.START;
         DisplayMetrics m = medidas(); onde.x = m.widthPixels - lado; onde.y = m.heightPixels / 3;
         int folga = ViewConfiguration.get(this).getScaledTouchSlop();
@@ -99,14 +105,14 @@ public class Bola extends Service {
             final Runnable segura = () -> { longo = true; if (ligada()) captar(); else android.widget.Toast.makeText(Bola.this, "Liga primeiro a captura, no painel.", android.widget.Toast.LENGTH_LONG).show(); };
             @Override public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: x0 = e.getRawX(); y0 = e.getRawY(); px = onde.x; py = onde.y; arrasta = longo = false; fio.postDelayed(segura, ViewConfiguration.getLongPressTimeout()); break;
+                    case MotionEvent.ACTION_DOWN: fio.removeCallbacks(apagar); cor(1); x0 = e.getRawX(); y0 = e.getRawY(); px = onde.x; py = onde.y; arrasta = longo = false; fio.postDelayed(segura, ViewConfiguration.getLongPressTimeout()); break;
                     case MotionEvent.ACTION_MOVE:
                         if (longo) break;
                         if (!arrasta && Math.hypot(e.getRawX() - x0, e.getRawY() - y0) > folga) { arrasta = true; fio.removeCallbacks(segura); }
                         if (arrasta) { onde.x = px + Math.round(e.getRawX() - x0); onde.y = py + Math.round(e.getRawY() - y0); janelas.updateViewLayout(v, onde); }
                         break;
                     case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
-                        fio.removeCallbacks(segura);
+                        fio.removeCallbacks(segura); fio.postDelayed(apagar, 1500);
                         if (arrasta) { DisplayMetrics t = medidas(); onde.x = onde.x + lado / 2 < t.widthPixels / 2 ? 0 : t.widthPixels - lado; onde.y = Math.max(0, Math.min(t.heightPixels - lado, onde.y)); janelas.updateViewLayout(v, onde); }
                         else if (!longo && e.getActionMasked() == MotionEvent.ACTION_UP) { v.performClick(); }
                 }
@@ -201,6 +207,7 @@ public class Bola extends Service {
         viva = null;
         if (projecao != null) projecao.stop();
         limpar();
+        fio.removeCallbacksAndMessages(null);
         if (bola != null) janelas.removeView(bola);
         super.onDestroy();
     }

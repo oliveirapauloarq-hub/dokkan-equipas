@@ -481,7 +481,7 @@ export const judge = (teams, phases) => teams.reduce((top, r) => { const sim = s
 // miss: equipas de hoje que falham, com os combates de cada uma, para gifts().
 // fights: [{ key, phases, need, ban }]. Devolve o veredito de cada combate com as cartas prontas e o que compensa completar.
 export function plan(ready, full, fights, names, say = () => {}) {
-  const groups = Map.groupBy(fights, f => JSON.stringify([f.need, f.ban])), now = {}, open = [], miss = new Map()
+  const groups = Map.groupBy(fights, f => JSON.stringify([f.need, f.ban])), now = {}, use = {}, open = [], miss = new Map()
   let n = 0
   for (const fs of groups.values()) {
     const { need, ban } = fs[0], ok = u => !ban.includes(u.title)
@@ -490,6 +490,7 @@ export function plan(ready, full, fights, names, say = () => {}) {
     for (const f of fs) {
       const x = judge(a, f.phases), y = x?.sim.verdict === 'passa' ? null : judge(b, f.phases)
       now[f.key] = [x?.sim.verdict ?? 'falha', y?.sim.verdict ?? x?.sim.verdict ?? 'falha']
+      if (x?.sim.verdict === 'passa') x.r.team.forEach(u => { use[u.id] = (use[u.id] ?? 0) + 1 })
       if (x && x.sim.verdict !== 'passa') { const k = x.r.team.map(u => u.id).join() + JSON.stringify([need, ban]); (miss.get(k) ?? miss.set(k, { team: x.r.team, need, ban, fs: [] }).get(k)).fs.push(f) }
     }
     const left = fs.filter(f => now[f.key][0] !== 'passa' && now[f.key][1] === 'passa')
@@ -522,7 +523,7 @@ export function plan(ready, full, fights, names, say = () => {}) {
     for (const o of open) if (!lack(o.team).length) o.wins.forEach(f => { if (!won.has(f.key)) { won.add(f.key); wins.push(f) } })
     steps.push({ cards: cards.map(u => u.id), team: best.team.map(u => u.id), wins: wins.map(f => f.key) })
   }
-  return { now, steps, miss: [...miss.values()] }
+  return { now, use, steps, miss: [...miss.values()] }
 }
 
 // Cartas grátis que o utilizador não tem (units) e que, sozinhas, fazem passar combates que hoje falham: { id, wins, team, only }.
@@ -581,6 +582,20 @@ export function chores(ready, full, list, names) {
     }
   }
   return { tasks, sets }
+}
+
+// Equipa para subir os links: { team, lit } com as 6 cartas (rotação A, rotação B, 2 flutuantes) e os links de cada uma que acendem com as vizinhas.
+// use: quanto cada carta entra nas equipas que passam; essas contam mais. Com menos de 6 cartas diferentes devolve null.
+const NEAR = [[1, 4, 5], [0, 4, 5], [3, 4, 5], [2, 4, 5], [0, 1, 2, 3], [0, 1, 2, 3]]
+export function training(cards, use = {}) {
+  if (new Set(cards.map(c => c.same)).size < 6) return null
+  const top = Math.max(1, ...cards.map(c => use[c.id] ?? 0)), lit = (t, i) => t[i].links.filter(l => NEAR[i].some(j => t[j]?.links.includes(l))).length
+  const score = t => t.reduce((a, c, i) => a + lit(t, i) * (1 + (use[c.id] ?? 0) / top / 2), 0)
+  const best = (t, i) => { let win = null; for (const c of cards) { if (t.some((x, j) => j !== i && x.same === c.same)) continue; const n = [...t]; n[i] = c; const v = score(n); if (!win || v > win.v) win = { v, n } } return win }
+  let team = [cards.reduce((a, c) => (use[c.id] ?? 0) > (use[a.id] ?? 0) ? c : a)]
+  for (let i = 1; i < 6; i++) team = best(team, i).n
+  for (let v = score(team), go = true; go;) { go = false; for (let i = 0; i < 6; i++) { const b = best(team, i); if (b.v > v + 1e-9) { team = b.n; v = b.v; go = true } } }
+  return { team, lit: team.map((_, i) => lit(team, i)) }
 }
 
 // Os melhores líderes amigos para uma equipa, entre todas as cartas do jogo.

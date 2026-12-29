@@ -73,3 +73,5 @@ summary:has(.banner){list-style:none}summary:has(.banner)::-webkit-details-marke
 .pull{text-align:center;font-size:12px;min-width:0}.pull.off .face{filter:grayscale(1)}
 
 #shot{font-size:22px;text-decoration:none;padding:4px 6px}
+
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px}.duo .box{text-align:center}

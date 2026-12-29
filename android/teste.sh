@@ -13,7 +13,18 @@ toca() {
   done
   echo "NAO ENCONTREI: $1" | tee -a fotos/erros.txt; grep -oP '(text|content-desc)="\K[^"]+' u.xml | head -40 >> fotos/erros.txt; return 1
 }
+# Desce a página até o texto aparecer e toca nele.
+desce() {
+  for _ in $(seq 14); do
+    adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
+    adb exec-out cat /sdcard/u.xml | grep -qP "(text|content-desc)=\"[^\"]*(?:$1)" && break
+    adb shell input swipe 600 1500 600 900 300; sleep 1
+  done
+  adb shell input swipe 600 1500 600 1200 300; sleep 1; toca "$1"
+}
 adb install -r app.apk
+# Sem isto o Chrome tapa a página com um pedido de notificações.
+adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 adb logcat -c
 adb shell am start -n $P/.Painel; sleep 8; foto 1-pedido-da-bola
@@ -36,7 +47,11 @@ foto 7-captura-ligada
 adb shell am start -n $P/.Painel; sleep 4
 toca "Captura: ligada" ver
 toca "; Captar(?! ecr)"; sleep 40; foto 8-resultado
-toca "Boujack"; sleep 3; adb shell input keyevent BACK; sleep 3
+toca "Boujack"; sleep 3
+# Imagem da equipa: desenha-se, fica na galeria e abre a partilha do Android.
+toca "Melhor equipa para"; sleep 15; desce "Partilhar esta equipa"; sleep 15; desce "Partilhar(?! esta)"; sleep 5; foto 10-partilha
+adb shell content query --uri content://media/external/images/media --projection _display_name | grep -q equipa-dokkan || echo "NAO GUARDOU A IMAGEM" | tee -a fotos/erros.txt
+for _ in 1 2 3; do adb shell input keyevent BACK; sleep 3; done
 toca "Captura: ligada"; sleep 3; foto 9-captura-desligada
 adb shell dumpsys media_projection | head -20
 adb logcat -d -b crash | grep -A25 "Process: $P" > fotos/falhas.txt; adb logcat -d | grep -iE "AndroidRuntime|CONSOLE|MediaProjection" | tail -60 > fotos/registo.txt

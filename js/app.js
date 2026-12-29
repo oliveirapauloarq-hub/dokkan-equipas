@@ -4,7 +4,8 @@ import { index, match, linksIn } from './captar.js'
 import { steps, sources, where, progress, before, advance, sequence, farm, stages } from './medalhas.js'
 import { mission } from './missoes.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
-import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, swaps, harder, calibrate, clashFoes, clashTeam, groups } from './engine.js'
+import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, swaps, harder, calibrate, clashFoes, clashTeam, groups, training } from './engine.js'
+import { teamImage } from './imagem.js'
 
 // Os Android com o WebView por atualizar ainda não têm isto.
 Object.groupBy ??= (list, key) => list.reduce((o, x) => { (o[key(x)] ??= []).push(x); return o }, {})
@@ -69,11 +70,14 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([8, own, foes, factor, (db.meta.at ?? '').slice(0, 10), linkLevel()], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([9, own, foes, factor, (db.meta.at ?? '').slice(0, 10), linkLevel()], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 // Missões que o utilizador já fez, por conta.
 const did = JSON.parse(localStorage.getItem('feitas') ?? '{}'), isDone = id => (did[current().id] ?? []).includes(id)
 const setDone = (id, on) => { const l = (did[current().id] ?? []).filter(x => x !== id); did[current().id] = on ? [...l, id] : l; localStorage.setItem('feitas', JSON.stringify(did)) }
+// Cartas que o utilizador já tem no máximo, por conta: sa (super ataque) e links.
+const marks = JSON.parse(localStorage.getItem('marcas') ?? '{}'), marked = (k, id) => (marks[current().id]?.[k] ?? []).includes(id)
+const setMark = (k, id, on) => { const m = marks[current().id] ??= {}, l = (m[k] ?? []).filter(x => x !== id); m[k] = on ? [...l, id] : l; localStorage.setItem('marcas', JSON.stringify(marks)) }
 const badge = (key, p) => { const v = p?.now[key]; return `${beaten(key) ? '<span class="v passa">✓ Já passaste</span>' : ''}${v ? ` <span class="v ${v[0]}">${v[0] !== 'passa' && v[1] === 'passa' ? '⬆ Passa se completares cartas' : VERDICT[v[0]]}</span>` : ''}` }
 const count = () => { $('#count').textContent = `${current().name} · ${Object.keys(own).length}` }
 
@@ -433,7 +437,7 @@ function refresh() {
     if (data.p) return say(text(Math.round(data.p * 90)))
     if (data.gifts) { w.terminate(); worker = null; if (plans[id]?.stamp !== mark) return; plans[id].gifts = data.gifts; localStorage.setItem('planos', JSON.stringify(plans)); if (/^#\/gratis/.test(location.hash)) gratis(); if (/^#\/summons/.test(location.hash)) summons(); const el = $('#free'); if (el) el.innerHTML = freeBox(verdicts()); return }
     plans[id] = { stamp: mark, ...data.out }; localStorage.setItem('planos', JSON.stringify(plans))
-    if (location.hash.startsWith('#/plano')) plano()
+    if (/^#\/(plano|gastar|hoje|links)/.test(location.hash)) route()
     if (atHome()) inicio()
   }
   w.onerror = e => { console.error(e); w.terminate(); if (worker === w) worker = null; broken = mark; say('O cálculo falhou. Fecha a app, volta a abri-la e tenta outra vez.') }
@@ -470,6 +474,7 @@ function inicio() {
   const face = ready.find(([c]) => c.r === 'LR') ?? ready[0] ?? box[0], total = todo.reduce((a, b) => a + b.ms.length, others.length), fresh = [...db.cards].sort((a, b) => (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')).slice(0, 5)
   $('#mid').innerHTML = `<a class="side" href="#/missoes">${ico('target')}Missões${total ? `<u aria-label="${total} por fazer">${total}</u>` : ''}</a><a class="go" href="#/eventos">EVENTOS<small>o que consigo passar</small></a><a class="side" href="#/equipa/livre/0">${ico('cup')}Equipa livre</a>`
   view.innerHTML = `${phone ? '<a class="box" href="#/captar"><b>📷 Captar ecrã</b><div class="dim">Ler os links de uma carta, um evento ou a tua box</div></a>' : ''}<a class="me" href="#/contas">${face ? `<div>${pic(face[0], art(face[0]))}</div>` : ''}<div><b>${esc(current().name)}</b> <span class="dim">${Object.keys(own).length} cartas · ${ready.length} prontas</span>${p ? `<div class="hp"><i style="width:${vs.length ? win / vs.length * 100 : 0}%"></i></div><span class="dim">Passas ${win} de ${vs.length} combates</span>` : ''}</div></a>${few ? '<a class="box" href="#/cartas"><b>📷 Começa por marcar as tuas cartas</b><div class="dim">Com a tua box, digo-te o que consegues passar e com que equipa.</div></a>' : p ? '' : `<p class="dim" id="run" role="status">${esc(progressText || 'A preparar as previsões com a tua box…')}</p>`}
+    ${few ? '' : '<div class="duo"><a class="box" href="#/hoje"><b>✅ O que faço hoje</b></a><a class="box" href="#/gastar"><b>💰 Onde gastar</b></a></div>'}
     ${sect('missoes', '⏳ Missões que acabam primeiro', todo.length ? `${left(todo[0].ends)} · ${todo[0].ms.length} por fazer` : 'nenhuma por fazer', (todo.length ? block(todo[0], true) : '<p>Não tens missões com prazo por fazer. 👏</p>') + `${todo.length > 1 || others.length ? `<details ${fold('outras')}><summary>Outras missões com prazo (${todo.slice(1).reduce((a, b) => a + b.ms.length, others.length)})</summary>${todo.slice(1).map(b => block(b)).join('')}${others.length ? `<div class="box"><b>Não dependem da equipa</b>${others.map(o => `<div class="row task"><div>${esc(o.m.d || o.m.n)}<div class="dim">${left(o.ends)}</div></div><button data-did="${o.m.id}">Já fiz</button></div>`).join('')}</div>` : ''}</details>` : ''}`, true)}
     ${next ? sect('carta', '⬆ Próxima carta a evoluir', esc(next.c.name), `<div class="row"><div style="flex:0 0 72px">${card(next.c, '', art(next.c))}</div><div><b>${next.step ? next.step.name : 'Sem passos com medalhas'}</b>${next.wins.length ? `<div class="dim">Com ela pronta, deves passar pelo menos mais ${next.wins.length} combate${next.wins.length === 1 ? '' : 's'}.</div>` : ''}</div></div>
       ${ev ? `<h3>Evento para as medalhas</h3><a class="box" style="margin:0" href="#/equipa/${ev.key}/${next.c.id}/${next.i}"><b>${esc(ev.name)}</b> <span class="dim">${esc(ev.diff ?? '')}</span><div style="color:var(--accent)">Ver a equipa para passar ›</div></a>` : ''}<p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver a sequência toda ›</a></p>`) : ''}
@@ -477,15 +482,85 @@ function inicio() {
     ${seq.length ? sect('seq', '📋 A minha sequência', `${seq.length} cartas por evoluir`, `<div class="grid box5">${seq.slice(0, 5).map((x, i) => card(x.c, `${i + 1}.º`, art(x.c))).join('')}</div><p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver os passos e os eventos ›</a></p>`) : ''}`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
-const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['dicas', '💡 Dicas dos eventos', 'Condições escondidas e truques para passar'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['summons', '🌟 Summons ativos', 'As cartas de cada um e se compensa para a tua box'], ['captar', '📷 Captar ecrã', 'Ler os links de uma carta, um evento ou a tua box'], ['novidades', '📰 Novidades', 'Cartas novas e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
+const MORE = [['hoje', '✅ O que faço hoje', 'Lista curta, pelo que acaba primeiro'], ['gastar', '💰 Onde gastar', 'Medalhas, Kais, cópias, orbs e pedras'], ['links', '🔗 Treinar links', 'Equipas da tua box para subir os links'], ['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['dicas', '💡 Dicas dos eventos', 'Condições escondidas e truques para passar'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['summons', '🌟 Summons ativos', 'As cartas de cada um e se compensa para a tua box'], ['captar', '📷 Captar ecrã', 'Ler os links de uma carta, um evento ou a tua box'], ['novidades', '📰 Novidades', 'Cartas novas e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
 function mais() { view.innerHTML = MORE }
 
-function plano() {
-  if (inBox().length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu a comparar com os eventos.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return }
+// Previsões da box, ou null depois de mostrar o que falta para as ter.
+function needPlan() {
+  if (inBox().length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu a comparar com os eventos.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return null }
   const p = verdicts()
-  if (p) return showPlan(p)
-  refresh()
-  view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`
+  if (!p) { refresh(); view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>` }
+  return p
+}
+function plano() { const p = needPlan(); if (p) showPlan(p) }
+
+// As cartas prontas que entram em mais equipas das que passam, da mais usada para a menos.
+const workers = p => inBox().filter(([c, o]) => ['UR', 'LR'].includes(c.r) && !o.todo && p.use[c.id]).map(([c]) => c).sort((a, b) => p.use[b.id] - p.use[a.id])
+const farmed = c => farm(c, db.train.g[c.same].f, db.train.rates, i => db.formOf.get(i), places)
+const isDrop = p => p.on === 2 && !p.shop
+// Onde compensa gastar: medalhas nas cartas que dão combates novos, Kais só no que não se farma.
+function gastar() {
+  const p = needPlan()
+  if (!p) return
+  const seq = order(p), top = workers(p).filter(c => !marked('sa', c.id)).slice(0, 8), done = inBox().filter(([c]) => marked('sa', c.id)).map(([c]) => c)
+  const row = c => {
+    const l = db.train.g[c.same] ? farmed(c) : null, x = l?.find(x => x.at.some(isDrop)), shop = l?.find(x => x.on === 2), at = x?.at.find(isDrop), pot = bestPath(c, own[c.id].form)
+    const rate = x => `${x.rates[0][1]}% por carta${x.rates.length > 1 ? `, ${x.rates.at(-1)[1]}% se a acordares` : ''}`, slow = x && x.rates.at(-1)[1] < 20
+    const says = !l ? '<span class="v sem">Sem dados</span> A fonte não diz se o super se farma.' : x ? `<span class="v ${slow ? 'arriscado' : 'passa'}">${slow ? 'Farm lento' : 'Guarda os Kais'}</span> Farma-se com ${esc(x.c.name)} (${rate(x)}).${slow ? ' Se tiveres Kais de sobra, podes usá-los aqui.' : ''}${placeRow(at)}`
+      : shop ? `<span class="v arriscado">Vê a loja primeiro</span> ${esc(shop.c.name)} sobe-o (${rate(shop)}).${placeRow(shop.at.find(p => p.on === 2))}` : l.some(x => x.on >= 0) ? '<span class="v arriscado">Podes esperar</span> Farma-se, mas agora não dá para repetir. Gasta Kais só se tiveres pressa.' : '<span class="v passa">Gasta Kais aqui</span> Não se farma com cartas grátis.'
+    return `<div class="row task"><div style="flex:0 0 60px">${card(c, '', art(c)).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(c.name)}</b> <span class="dim">${c.r} ${c.ty} · na equipa de ${p.use[c.id]} dos combates que passas</span><div>${says}</div><div class="dim">Orbs e cópias: ${HIPO[pot.order[0]]}, depois ${HIPO[pot.order[1]]}</div></div><button data-sa="${c.id}">Super no máximo</button></div>`
+  }
+  view.innerHTML = `<h2>1. Medalhas</h2><p class="dim">As cartas da tua box a completar primeiro, pelos combates novos que dão.</p>${seq.slice(0, 3).map((x, i) => seqItem(x, i + 1)).join('') || '<p>Tens as cartas UR e LR todas completas.</p>'}${seq.length > 3 ? '<p><a style="color:var(--accent)" href="#/plano">Ver a sequência toda ›</a></p>' : ''}
+    <h2>2. Kais, cópias e orbs</h2><p class="dim">As cartas prontas que mais entram nas tuas equipas. A app não sabe o nível do super: marca as que já tens no máximo.</p>${top.map(row).join('') || '<p>Nada por fazer aqui. 👏</p>'}${done.length ? `<details><summary>Marcadas no máximo (${done.length})</summary>${done.map(c => `<div class="row task"><div>${esc(c.name)} <span class="dim">${esc(c.title)}</span></div><button data-un="${c.id}">Anular</button></div>`).join('')}</details>` : ''}
+    <h2>3. Dragon Stones</h2><a class="box" href="#/summons"><b>🌟 Comparar os summons ativos</b><div class="dim">E saber se é melhor guardar as pedras</div></a>`
+  const on = (k, v) => view.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => { setMark('sa', +b.dataset[k], v); const y = scrollY; gastar(); scrollTo(0, y) })
+  on('sa', true); on('un', false)
+}
+
+// Vistos da lista de hoje; amanhã começa vazia.
+const ticks = () => { const t = JSON.parse(localStorage.getItem('hoje') ?? '{}'), day = new Date().toLocaleDateString('sv'); return t.day === day ? t : { day, done: [] } }
+function hoje() {
+  const p = needPlan()
+  if (!p) return
+  const id = current().id, done = ticks().done, list = [], add = (k, title, text, href, ids) => list.push({ k: `${id}|${k}`, title, text, href, ids })
+  for (const b of urgent().blocks.sort((a, b) => a.ends.localeCompare(b.ends))) {
+    if (list.length > 2) break
+    const s = (p.sets[b.k] ?? []).map(s => s.ids.filter(i => !isDone(i))).sort((a, b) => b.length - a.length)[0]
+    if (s?.length) add(`m${b.k}`, `⏳ ${b.x.stage}`, `Uma partida cumpre ${s.length === 1 ? 'uma missão' : `${s.length} missões`} · ${left(b.ends)}`, `#/equipa/missao/${s[0]}`, s)
+  }
+  const next = order(p)[0], ev = next?.at.find(s => p.now[s.key]?.[0] === 'passa')
+  if (ev) add(`e${next.c.id}`, `⬆ Medalhas para ${next.c.name}`, ev.name, `#/equipa/${ev.key}/${next.c.id}/${next.i}`)
+  for (const c of workers(p).filter(c => db.train.g[c.same] && !marked('sa', c.id)).slice(0, 20)) {
+    const x = farmed(c).find(x => x.at.some(p => isDrop(p) && p.h))
+    if (x) { const at = x.at.find(p => isDrop(p) && p.h); add(`s${c.id}`, `⚡ Super ataque de ${c.name}`, `Farmar ${x.c.name} em ${at.t}`, at.h); break }
+  }
+  const fresh = db.events.flatMap(a => a.quests.map(q => ({ a, q }))).find(({ q }) => p.now[`fase/${q.id}`]?.[0] === 'passa' && !beaten(`fase/${q.id}`))
+  if (fresh) add(`f${fresh.q.id}`, `⚔️ ${fresh.a.name}`, `${fresh.q.name}: já deves passar. Se já passaste, regista-o na página do evento.`, `#/equipa/fase/${fresh.q.id}`)
+  const c = clashNow(); if (c) add(`c${c.n}`, '🏟️ Ultimate Clash', c.to ? `Aberto até ${until(c.to)}` : 'Aberto agora', '#/clash')
+  if (workers(p).some(c => !marked('links', c.id))) add('l', '🔗 Treinar links', 'Usa uma equipa de treino nas fases que repetires hoje', '#/links')
+  const open = list.filter(x => !done.includes(x.k)), row = x => `<div class="row task"><div><a href="${x.href}"><b>${esc(x.title)}</b></a><div class="dim">${esc(x.text)}</div></div><button data-tick="${esc(x.k)}">${done.includes(x.k) ? 'Anular' : 'Feito'}</button></div>`
+  view.innerHTML = `<p class="dim">Por ordem do que acaba primeiro. Os vistos desaparecem amanhã, menos os das missões, que ficam feitas.</p><div class="box">${open.map(row).join('') || '<p>Está tudo feito por hoje. 👏</p>'}</div>${list.length > open.length ? `<details><summary>Feito hoje (${list.length - open.length})</summary>${list.filter(x => done.includes(x.k)).map(row).join('')}</details>` : ''}`
+  view.querySelectorAll('[data-tick]').forEach(b => b.onclick = () => {
+    const x = list.find(x => x.k === b.dataset.tick), t = ticks()
+    // As missões ficam mesmo feitas; as outras só contam por hoje.
+    if (x.ids) x.ids.forEach(i => setDone(i, true)); else { t.done = t.done.includes(x.k) ? t.done.filter(k => k !== x.k) : [...t.done, x.k]; localStorage.setItem('hoje', JSON.stringify(t)) }
+    hoje()
+  })
+}
+
+// Equipas para subir os links: as cartas que mais usas, com quem partilha mais links com elas.
+function links() {
+  const p = needPlan()
+  if (!p) return
+  const all = inBox().filter(([c, o]) => ['UR', 'LR'].includes(c.r) && !o.todo).map(([c]) => c), max = all.filter(c => marked('links', c.id)), teams = []
+  for (let pool = all.filter(c => !marked('links', c.id)); teams.length < 3;) { const t = training(pool, p.use); if (!t) break; teams.push(t); pool = pool.filter(c => !t.team.some(x => x.same === c.same)) }
+  const spot = ['Rotação A', 'Rotação A', 'Rotação B', 'Rotação B', 'Flutuante', 'Flutuante']
+  view.innerHTML = `<p>Cada link só pode subir quando acende, ou seja, quando a carta ao lado tem o mesmo. Estas equipas juntam as cartas que mais usas com as que partilham mais links com elas.</p><p class="dim">Joga-as em fases fáceis e troca a ordem das cartas para todas ficarem lado a lado. Leva um amigo com links parecidos aos do líder.</p>
+    ${teams.map((t, n) => `<div class="box"><b>Equipa ${n + 1}</b><div class="six" style="grid-template-columns:repeat(6,1fr)">${t.team.map((c, i) => card(c, i ? '' : 'LÍDER', art(c))).join('')}</div>${t.team.map((c, i) => `<div class="row task"><div><b>${esc(c.name)}</b> <span class="dim">${spot[i]} · ${t.lit[i]} de ${c.links.length} links podem subir</span></div><button data-max="${c.id}">Já a 10</button></div>`).join('')}</div>`).join('') || '<p class="empty">Preciso de 6 cartas UR ou LR prontas e com links por subir.</p>'}
+    ${teams.length && teams.length < 3 ? `<p class="dim">Tens ${all.length} cartas UR ou LR prontas. Quando evoluíres mais, faço mais equipas.</p>` : ''}
+    ${max.length ? `<details><summary>Marcadas a nível 10 (${max.length})</summary>${max.map(c => `<div class="row task"><div>${esc(c.name)} <span class="dim">${esc(c.title)}</span></div><button data-un="${c.id}">Anular</button></div>`).join('')}</details>` : ''}`
+  const on = (k, v) => view.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => { setMark('links', +b.dataset[k], v); const y = scrollY; links(); scrollTo(0, y) })
+  on('max', true); on('un', false)
 }
 // Onde se ganha uma carta grátis: [{ t: texto, h: ligação, on }]. on: 2 dá para repetir agora, 1 só uma vez ou só às vezes, 0 fechado.
 function places(c) {
@@ -505,7 +580,7 @@ function superAtaque(c) {
   const g = db.train.g[c.same]
   if (!['UR', 'LR'].includes(c.r)) return ''
   if (!g) return sect('sa', '⚡ Subir o super ataque', 'ainda sem dados', '<p class="dim">A fonte ainda não diz que cartas sobem o super ataque desta.</p>')
-  const l = farm(c, g.f, db.train.rates, i => db.formOf.get(i), places), drops = x => x.at.some(p => p.on === 2 && !p.shop), now = l.filter(x => x.on === 2).sort((a, b) => drops(b) - drops(a))
+  const l = farmed(c), drops = x => x.at.some(isDrop), now = l.filter(x => x.on === 2).sort((a, b) => drops(b) - drops(a))
   const row = x => {
     const [r0, p0, drop] = x.rates[0], up = x.rates.slice(1)
     return `<div class="row task"><div style="flex:0 0 60px">${card(x.c, '', stages(x.c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(x.c.name)}</b> <span class="dim">${x.c.ty}${x.c === c ? ' · cópia desta carta' : ''}</span><div><b style="color:var(--accent)">${p0}%</b> ${drop ? `como sai (${RAR[r0]})` : `acordada para ${RAR[r0]}`}${up.map(([r, p]) => ` · <b>${p}%</b> acordada para ${RAR[r]}`).join('')}</div>${x.at.filter(p => p.on === Math.max(0, x.on)).slice(0, 3).map(placeRow).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>`
@@ -754,7 +829,7 @@ async function equipa(kind, id, cardId, step) {
   const k = open, r = list[k], tabs = [list.some(y => y.mode === 'win' && !y.error) ? 'win' : 'bal', 'def', 'one'].map(m => list.findIndex(y => y.mode === m && !y.error)).filter(i => i >= 0), rest = list.map((y, i) => i).filter(i => !tabs.includes(i))
   const names3 = { win: 'Melhor', bal: 'Geral', def: 'Defesa', one: 'One shot' }, dot = y => y.sim ? `<i class="dot ${y.sim.verdict}"></i>` : ''
   res.innerHTML = `<div class="tabs" role="group" aria-label="Estilo de equipa">${tabs.map(i => `<button data-mode="${i}" aria-pressed="${i === k}">${dot(list[i])}${names3[list[i].mode]}</button>`).join('')}${rest.length ? `<select id="modes" aria-label="Mais estilos" class="${rest.includes(k) ? 'on' : ''}"><option value="">Mais ${rest.length} ▼</option>${rest.map(i => `<option value="${i}" ${i === k ? 'selected' : ''} ${list[i].error ? 'disabled' : ''}>${MODES[list[i].mode].n}${list[i].sim ? ` · ${VERDICT[list[i].sim.verdict]}` : ''}</option>`).join('')}</select>` : ''}</div>
-  <div data-opt="${k}">${r.error ? `<p class="empty">${esc(r.error)}</p>` : `${team(r, x, items, noMem, boss, line)}${sect('amigo', '🤝 Melhor amigo a levar', 'quem ajuda mais esta equipa', `<div data-friend="${k}"><p class="dim">A procurar…</p></div>`)}${x.key && x.phases.length ? '<p class="dim" id="log" role="status"></p>' : ''}`}</div>${summary ? `<p>${summary}</p>` : ''}${factor !== 1 ? `<p class="dim">Com os teus registos, conto com inimigos ${Math.round(Math.abs(factor - 1) * 100)}% mais ${factor > 1 ? 'fortes' : 'fracos'} do que a estimativa inicial.</p>` : ''}<p class="dim">Previsão estimada a partir das passivas, líderes, links e valores dos inimigos. Não conta com a sorte nas esferas, com os itens nem com mecânicas especiais do boss.</p>`
+  <div data-opt="${k}">${r.error ? `<p class="empty">${esc(r.error)}</p>` : `${team(r, x, items, noMem, boss, line)}${sect('amigo', '🤝 Melhor amigo a levar', 'quem ajuda mais esta equipa', `<div data-friend="${k}"><p class="dim">A procurar…</p></div>`)}<button id="share" style="width:100%;margin-bottom:10px">📤 Partilhar esta equipa</button><div id="pic"></div>${x.key && x.phases.length ? '<p class="dim" id="log" role="status"></p>' : ''}`}</div>${summary ? `<p>${summary}</p>` : ''}${factor !== 1 ? `<p class="dim">Com os teus registos, conto com inimigos ${Math.round(Math.abs(factor - 1) * 100)}% mais ${factor > 1 ? 'fortes' : 'fracos'} do que a estimativa inicial.</p>` : ''}<p class="dim">Previsão estimada a partir das passivas, líderes, links e valores dos inimigos. Não conta com a sorte nas esferas, com os itens nem com mecânicas especiais do boss.</p>`
   res.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => show(+b.dataset.mode))
   if ($('#modes')) $('#modes').onchange = e => show(e.target.value === '' ? tabs[0] ?? 0 : +e.target.value)
   // O resultado registado serve para acertar as previsões seguintes.
@@ -769,6 +844,7 @@ async function equipa(kind, id, cardId, step) {
     }
     draw()
   }
+  $('#share')?.addEventListener('click', () => share($('#pic'), r, x, noMem, line))
   const pal = res.querySelector('[data-friend]'), seek = () => {
     if (!pal.closest('details').open || pal.dataset.done) return
     pal.dataset.done = 1
@@ -799,11 +875,28 @@ async function equipa(kind, id, cardId, step) {
 let allAt = null // ecrã onde o utilizador ligou "contar como completas"
 let pool // cartas do jogo como amigos, preparadas só quando são precisas
 
+const adviceFor = r => r.sim?.why === 'defesa' || (r.sim && r.sim.margin < 0.35) ? 'Leva itens de cura e de redução de dano para os turnos em que o HP desce mais.' : r.sim?.why === 'dano' ? 'Leva itens que sobem o ataque ou mudam esferas de Ki.' : 'Leva um item de cura e um de redução de dano, só por segurança.'
+// Mostra a imagem da equipa antes de a partilhar: assim o toque em "Partilhar" é logo aceite pelo telemóvel.
+async function share(box, r, x, noMem, line) {
+  box.innerHTML = '<p class="dim" role="status">A desenhar a imagem…</p>'
+  const c = (u, tag = '') => ({ name: u.name, ty: u.ty, src: `${CDN}character/thumb/card_${u.img}_thumb/card_${u.img}_thumb.png`, tag }), mem = noMem ? [] : memories(db.extra.mem, r.team, r.mode, names, {})
+  try {
+    const blob = await teamImage({ title: x.stage ?? x.title, stage: x.mission ? mt(x.mission.d || x.mission.n) : x.star ? `${x.star.title}, ${x.star.name}` : db.events.find(a => a.quests.some(q => `fase/${q.id}` === x.key))?.name ?? '', verdict: r.sim && VERDICT[r.sim.verdict], line: line(r), color: { passa: '#3ddc84', arriscado: '#ffc53d', falha: '#ff6b6b' }[r.sim?.verdict],
+      team: [...r.team.map((u, i) => c(u, i ? '' : 'LÍDER')), c(r.friend, 'AMIGO')], rots: r.rot.map(y => y.map(z => c(z.u))), floats: r.float.map(y => c(y.u)), notes: [['Itens', adviceFor(r)], ...(mem.length ? [['Support Memories', mem.map(y => y.m.name).join(' · ')]] : [])] })
+    if (!box.isConnected) return
+    const file = new File([blob], 'equipa-dokkan.png', { type: 'image/png' }), url = URL.createObjectURL(blob), can = phone?.partilhar || navigator.canShare?.({ files: [file] })
+    box.innerHTML = `<img alt="Imagem da equipa" style="width:100%;border-radius:10px" src="${url}"><div class="bar" style="margin-top:8px">${can ? '<button class="main" id="send">Partilhar</button>' : ''}${phone ? '' : `<a class="box" style="margin:0" href="${url}" download="equipa-dokkan.png"><b>Guardar imagem</b></a>`}</div>`
+    if (can) $('#send').onclick = () => {
+      if (!phone) return navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') alert('Não consegui abrir a partilha. Usa "Guardar imagem".') })
+      const f = new FileReader(); f.onload = () => phone.partilhar(f.result.split(',')[1]); f.readAsDataURL(blob)
+    }
+  } catch (e) { console.error(e); box.innerHTML = '<p class="dim">Não consegui desenhar a imagem. Verifica a internet e tenta outra vez.</p>' }
+}
 function team(r, x, items, noMem, boss, line) {
   const tag = u => u.own.todo ? '⬆' : u.own.form === 'base' ? '' : u.own.form === 'eza' ? 'EZA' : 'SEZA', dmg = v => v < 1 ? '<span class="zero">0</span>' : `<span class="${v > r.hp * 0.35 ? 'hot' : ''}">${num(v)}</span>`
   const slot = (u, sub) => { const i = r.team.indexOf(u); return i < 0 ? card(u, sub) : `<button class="unit" data-swap="${i}" aria-label="Ver alternativas a ${esc(u.name)}">${pic(u)}${lv(sub)}<span>${esc(u.name)}</span></button>` }
   const mem = memories(db.extra.mem, r.team, r.mode, names, { ban: noMem })
-  const advice = r.sim?.why === 'defesa' || (r.sim && r.sim.margin < 0.35) ? 'Leva itens de cura e de redução de dano para os turnos em que o HP desce mais.' : r.sim?.why === 'dano' ? 'Leva itens que sobem o ataque ou mudam esferas de Ki.' : 'Leva um item de cura e um de redução de dano, só por segurança.'
+  const advice = adviceFor(r)
   const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum, a nível ${linkLevel()}</span><div class="rot">${rot.map((y, j) => slot(y.u, j ? '2.º' : '1.º')).join('')}</div>`
   return `<div class="six">${slot(r.leader, r.leader.own.todo ? 'LÍDER ⬆' : 'LÍDER')}${r.team.slice(1).map(u => slot(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
   <div class="box res"><div><b>HP</b><br><span class="dim">${num(r.hp)}</span></div>${r.sim ? `<span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span><div><span class="dim">${esc(line(r))}</span></div>` : ''}</div>${r.missing.length ? '<p class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</p>' : ''}
@@ -860,7 +953,24 @@ function summons() {
     const under = c => own[c.id] ? '<b style="color:var(--ok,#5fdc8c)">✓ Tens</b>' : !['UR', 'LR'].includes(c.r) ? '<span class="dim">Só coleção</span>' : !p?.gifts ? '<span class="dim">…</span>' : n(c) ? `<b style="color:var(--accent)">+${n(c)} combates</b>` : '<span class="dim">Ajuda pouco</span>'
     return `<div class="box">${banner(s.img)}<b>${esc(s.name)}</b><div class="dim">até ${day(s.to)} · tens ${l.length - miss.length} de ${l.length} em destaque</div><p>${says}</p><div class="grid">${[...best, ...l.filter(c => own[c.id])].map(c => `<div class="pull ${own[c.id] ? '' : 'off'}">${card(c)}${under(c)}</div>`).join('')}</div>${each ? `<p class="dim" style="margin-bottom:0">Cada carta SSR em destaque sai em cerca de ${each.toLocaleString('pt-PT', { maximumFractionDigits: 1 })}% das summons normais. Numa multi de 10, sem contar com a SSR garantida, a hipótese de tirar uma em concreto anda pelos ${Math.round((1 - (1 - each / 100) ** 10) * 100)}%.</p>` : ''}</div>`
   }
-  view.innerHTML = `<p class="dim">A cores as cartas que tens, a preto e branco as que não tens. "Combates" são os que hoje não passas e passarias com a carta evoluída ao máximo. Os números repetem-se entre cartas, não se somam. Abaixo de 5 digo que ajuda pouco.</p>${live.map(summon).join('') || '<p class="empty">Não há summons ativos neste momento.</p>'}`
+  // Comparação: só contam as SSR em destaque que faltam e ajudam. 50 pedras por multi; o "3 + 1 grátis" conta uma vez.
+  const compare = () => {
+    if (!p?.gifts || !live.length) return ''
+    const stones = current().stones ?? 0
+    const rows = live.map(s => {
+      const each = s.rate?.[1] ? s.rate[0] / s.rate[1] / 100 : 0, ssr = new Set((s.top ?? []).filter(t => t[1] === 'SSR').map(t => db.formOf.get(t[0]))), help = starsOf(s).filter(c => ssr.has(c) && !own[c.id] && gift.has(c.id)).sort((a, b) => gift.get(b.id).wins.length - gift.get(a.id).wins.length)
+      const paid = Math.floor(stones / 50), multis = paid + (paid >= 3 && /3 Multi-Summons and get one FREE/i.test(s.d) ? 1 : 0), odds = m => Math.round((1 - (1 - each * help.length) ** (10 * m)) * 100)
+      return { s, help, each, one: odds(1), multis, all: odds(multis), worth: each * help.reduce((a, c) => a + gift.get(c.id).wins.length, 0) }
+    }).sort((a, b) => b.worth - a.worth), best = rows[0], star = best.help[0], gain = star && gift.get(star.id).wins.length, seq = order(p), at = seq.findIndex(x => x.wins.length), mine = seq[at]
+    const says = !star ? '🔒 <b>Guarda as pedras.</b> Nenhum destes summons te dá combates novos que se notem.'
+      : !best.each ? 'A fonte não dá as percentagens destes summons, por isso não os comparo.'
+      : mine && mine.wins.length >= gain ? `🔒 <b>Guarda por agora.</b> Completar ${at ? `as primeiras ${at + 1} cartas da tua sequência` : `${esc(mine.c.name)}, que já tens,`} dá mais ${mine.wins.length} combates sem gastar pedras. A melhor carta daqui, ${esc(star.name)}, dá ${gain}.`
+      : `🌟 <b>O que mais compensa é ${esc(best.s.name)}.</b> ${esc(star.name)} dá mais ${gain} combates.`
+    return `<div class="box"><b>⚖️ Vale a pena?</b><p>${says}</p><table><tr><th>Summon</th><th>Ajudam</th><th>1 multi</th>${stones >= 50 ? '<th>As tuas pedras</th>' : ''}</tr>${rows.map(r => `<tr><td>${esc(r.s.name)}</td><td>${r.help.length}</td><td>${r.each ? `${r.one}%` : '?'}</td>${stones >= 50 ? `<td>${r.each ? `${r.all}%` : '?'}</td>` : ''}</tr>`).join('')}</table>
+      <label class="row" style="margin-top:10px"><span>Dragon Stones que tens</span><input id="stones" type="number" inputmode="numeric" min="0" style="width:110px" value="${stones || ''}"></label><p class="dim" style="margin-bottom:0">A percentagem é a hipótese de sair pelo menos uma das cartas que te ajudam. Conta 50 pedras por multi e não conta com a SSR garantida.</p></div>`
+  }
+  view.innerHTML = `${compare()}<p class="dim">A cores as cartas que tens, a preto e branco as que não tens. "Combates" são os que hoje não passas e passarias com a carta evoluída ao máximo. Os números repetem-se entre cartas, não se somam. Abaixo de 5 digo que ajuda pouco.</p>${live.map(summon).join('') || '<p class="empty">Não há summons ativos neste momento.</p>'}`
+  $('#stones')?.addEventListener('change', e => { current().stones = Math.max(0, Math.floor(+e.target.value) || 0); localStorage.setItem('contas', JSON.stringify(acc)); const y = scrollY; summons(); scrollTo(0, y) })
 }
 
 function novidades() {
@@ -877,7 +987,7 @@ function contas() {
     on('use', a => { acc.on = a.id })
     on('links1', a => { delete a.links }); on('links10', a => { a.links = 10 })
     on('name', a => { a.name = prompt('Nome da conta', a.name)?.trim().slice(0, 24) || a.name })
-    on('del', a => { if (confirm(`Apagar "${a.name}" e as ${Object.keys(a.own).length} cartas marcadas nela? Não dá para recuperar.`)) { acc.list = acc.list.filter(x => x !== a); delete games[a.id]; saveGames(); delete did[a.id]; localStorage.setItem('feitas', JSON.stringify(did)); if (acc.on === a.id) acc.on = acc.list[0].id } })
+    on('del', a => { if (confirm(`Apagar "${a.name}" e as ${Object.keys(a.own).length} cartas marcadas nela? Não dá para recuperar.`)) { acc.list = acc.list.filter(x => x !== a); delete games[a.id]; saveGames(); delete marks[a.id]; localStorage.setItem('marcas', JSON.stringify(marks)); delete did[a.id]; localStorage.setItem('feitas', JSON.stringify(did)); if (acc.on === a.id) acc.on = acc.list[0].id } })
     $('#add').onclick = () => { const id = Math.max(...acc.list.map(a => a.id)) + 1; acc.list.push({ id, name: `Conta ${id}`, own: {} }); saveOwn(); draw() }
   }
   draw()
@@ -885,8 +995,8 @@ function contas() {
 
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
 // Botão da barra de baixo a que cada ecrã pertence.
-const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio', novidades: 'mais', captar: 'mais', dicas: 'mais' }
-const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], summons: ['Summons ativos', summons], novidades: ['Novidades', novidades], captar: ['Captar ecrã', captar], dicas: ['Dicas dos eventos', dicas], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const PLACE = { hoje: 'inicio', gastar: 'plano', links: 'cartas', eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio', novidades: 'mais', captar: 'mais', dicas: 'mais' }
+const ROUTES = { hoje: ['O que faço hoje', hoje], gastar: ['Onde gastar', gastar], links: ['Treinar links', links], inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], summons: ['Summons ativos', summons], novidades: ['Novidades', novidades], captar: ['Captar ecrã', captar], dicas: ['Dicas dos eventos', dicas], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'inicio', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.inicio

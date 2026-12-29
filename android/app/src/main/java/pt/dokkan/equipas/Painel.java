@@ -152,6 +152,19 @@ public class Painel extends Activity {
         @JavascriptInterface public void desligar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.desligar(); }); }
         @JavascriptInterface public void captar() { runOnUiThread(() -> { if (Bola.viva != null) { Bola.viva.captar(); moveTaskToBack(true); } }); }
         @JavascriptInterface public void fechar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.stopSelf(); aviso("Bola fechada. Volta quando abrires a app outra vez."); }); }
+        /** Guarda a imagem da equipa na galeria e abre a partilha do Android. */
+        @JavascriptInterface public void partilhar(String base64) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "equipa-dokkan.png");
+            v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+            Uri u = null;
+            try {
+                u = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(android.util.Base64.decode(base64, android.util.Base64.DEFAULT)); }
+            } catch (Exception e) { runOnUiThread(() -> aviso("Não consegui guardar a imagem.")); return; }
+            Intent i = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(() -> startActivity(Intent.createChooser(i, "Partilhar equipa")));
+        }
         @JavascriptInterface public void guardar(String nome, String t) {
             runOnUiThread(() -> { texto = t; startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, nome), GUARDAR); });
         }
