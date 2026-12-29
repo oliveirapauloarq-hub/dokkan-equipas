@@ -100,8 +100,11 @@ public class Painel extends Activity {
                 .setPositiveButton("Autorizar", (d, w) -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))))
                 .setNegativeButton("Agora não", null).show();
         }
+        if (Bola.viva != null) Bola.viva.ver(false);
         entregar();
     }
+
+    @Override protected void onPause() { super.onPause(); if (Bola.viva != null) Bola.viva.ver(true); }
 
     @Override protected void onDestroy() { if (aberto == this) aberto = null; web.destroy(); super.onDestroy(); }
 
@@ -147,7 +150,7 @@ public class Painel extends Activity {
             });
         }
         @JavascriptInterface public void desligar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.desligar(); }); }
-        @JavascriptInterface public void captar() { runOnUiThread(() -> { if (Bola.viva != null) { moveTaskToBack(true); Bola.viva.captar(); } }); }
+        @JavascriptInterface public void captar() { runOnUiThread(() -> { if (Bola.viva != null) { Bola.viva.captar(); moveTaskToBack(true); } }); }
         @JavascriptInterface public void fechar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.stopSelf(); aviso("Bola fechada. Volta quando abrires a app outra vez."); }); }
         @JavascriptInterface public void guardar(String nome, String t) {
             runOnUiThread(() -> { texto = t; startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, nome), GUARDAR); });

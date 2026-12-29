@@ -116,6 +116,9 @@ public class Bola extends Service {
         try { janelas.addView(bola, onde); } catch (RuntimeException e) { bola = null; stopSelf(); } // a autorização foi retirada
     }
 
+    /** Com o painel aberto, a bola só tapava botões. */
+    void ver(boolean v) { if (bola != null && !ocupada) bola.setVisibility(v ? View.VISIBLE : View.GONE); }
+
     @SuppressWarnings("deprecation")
     private DisplayMetrics medidas() { DisplayMetrics m = new DisplayMetrics(); janelas.getDefaultDisplay().getRealMetrics(m); return m; }
 
