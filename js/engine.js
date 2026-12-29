@@ -1,4 +1,6 @@
 // Motor de equipas. Os valores são estimativas feitas a partir do texto das cartas, não uma simulação do combate.
+// Os Android com o WebView por atualizar ainda não têm isto.
+Map.groupBy ??= (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]) } return m }
 const TYPES = ['AGL', 'TEQ', 'INT', 'STR', 'PHY']
 const CHANCE = { great: 70, high: 50, medium: 30, rare: 20, low: 15 }
 // [texto, normal, com EZA], ao nível máximo do super. Fonte: dokkanstats.com/en/guides/super-attack-multipliers-4qw796
