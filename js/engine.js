@@ -146,10 +146,10 @@ export function at(u, t, team, lead = { atk: 200, def: 200, hp: 200 }, link = { 
   const cap = (x, m) => Math.max(0, Math.min(m, x))
   const pct = x => 1 + Math.max(-90, x) / 100
   const atk = u.atk0 * pct(lead.atk) * pct(v.atk + support.atk) * pct(link.atk) * u.kiMul * (u.sa.mult + (u.sa.atk ?? 0) * stack) / 100
-  const crit = cap(v.crit, 100) / 100
+  const crit = cap(v.crit + (link.crit ?? 0), 100) / 100
   return {
     def: u.def0 * pct(lead.def) * pct(v.def + support.def) * pct(link.def) * (1 + (u.sa.def ?? 0) * stack / 100), atk: atk * (1 + crit * 0.9), peak: atk * (crit > 0.4 ? 1.9 : 1), dmg: atk * (1 + crit * 0.9) * (1 + v.extra / 100 * 0.7),
-    dr: cap(v.dr + support.dr, 90), dodge: cap(v.dodge, 100), crit: crit * 100, guard: v.guard, extra: v.extra, heal: v.heal, control: v.control, ki: v.ki + link.ki, team: { atk: v.team_atk, def: v.team_def, dr: v.team_dr },
+    dr: cap(v.dr + support.dr + (link.dr ?? 0), 90), dodge: cap(v.dodge + (link.dodge ?? 0), 100), crit: crit * 100, guard: v.guard, extra: v.extra, heal: v.heal, control: v.control, ki: v.ki + link.ki, team: { atk: v.team_atk, def: v.team_def, dr: v.team_dr },
   }
 }
 
@@ -178,10 +178,11 @@ export const MODES = {
 }
 const L = x => Math.log2(Math.max(1, x))
 
-const linkFx = d => ({ atk: +(d.match(/ATK(?: & DEF)? \+(\d+)%/)?.[1] ?? 0), def: +(d.match(/DEF \+(\d+)%/)?.[1] ?? 0), ki: +(d.match(/Ki \+(\d+)/)?.[1] ?? 0) })
+// "DEF + 20%" também aparece com espaço. O nível 10 junta críticos, esquiva e redução de dano.
+export const linkFx = d => { const n = re => +(d.match(re)?.[1] ?? 0); return { atk: n(/ATK(?:(?:,| &) DEF)?(?: & chance[^+]*)? ?\+ ?(\d+)%/), def: n(/DEF(?: & chance[^+]*)? ?\+ ?(\d+)%/), ki: n(/Ki ?\+ ?(\d+)/), crit: n(/critical hit ?\+ ?(\d+)%/), dodge: n(/evad[^+]*\+ ?(\d+)%/), dr: n(/(?:reduces damage received by|damage reduction rate \+) ?(\d+)%/i) } }
 export function sharedLinks(a, b, names) {
-  const ids = a.links.filter(i => b.links.includes(i)), sum = { atk: 0, def: 0, ki: 0, ids }
-  for (const i of ids) { const f = linkFx(names.links.get(i)?.[1] ?? ''); sum.atk += f.atk; sum.def += f.def; sum.ki += f.ki }
+  const ids = a.links.filter(i => b.links.includes(i)), sum = { atk: 0, def: 0, ki: 0, crit: 0, dodge: 0, dr: 0, ids }
+  for (const i of ids) { const f = linkFx(names.links.get(i)?.[1] ?? ''); for (const k in f) sum[k] += f[k] }
   return sum
 }
 
@@ -252,11 +253,14 @@ function finish(best, modeKey, names, enemy, need) {
   return { mode: modeKey, leader: best.team[0], friend: best.friend ?? best.team[0], team: best.team, missing, ...rotation(best, MODES[modeKey], names, enemy) }
 }
 
-function rotation({ team, lead, friend = team[0] }, mode, names, enemy) {
+// Com links a nível 10 (names.low existe), a mesma equipa e os mesmos pares que se escolheriam a nível 1. Experimentá-los também garante que o nível 10 nunca dá pior.
+const lift = (r, names, enemy) => r.error ? r : { ...r, ...rotation({ team: r.team, lead: r.leadOf, friend: r.friend }, MODES[r.mode] ?? MODES.win, names, enemy, r.pairs) }
+
+function rotation({ team, lead, friend = team[0] }, mode, names, enemy, fixed) {
   const all = [...team, friend], pairs = []
   for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) if (all[i].same !== all[j].same) { const k = sharedLinks(all[i], all[j], names); pairs.push({ i, j, k, v: k.ki * 2 + (k.atk + k.def) / 10 + averages(all[i], mode, team, lead(all[i])).score + averages(all[j], mode, team, lead(all[j])).score }) }
-  let best = null
-  for (const a of pairs) for (const b of pairs) if (new Set([a.i, a.j, b.i, b.j]).size === 4 && (!best || a.v + b.v > best.v)) best = { v: a.v + b.v, a, b }
+  let best = fixed && { a: pairs.find(p => p.i === fixed[0] && p.j === fixed[1]), b: pairs.find(p => p.i === fixed[2] && p.j === fixed[3]) }
+  if (!best) for (const a of pairs) for (const b of pairs) if (new Set([a.i, a.j, b.i, b.j]).size === 4 && (!best || a.v + b.v > best.v)) best = { v: a.v + b.v, a, b }
   const used = [best.a.i, best.a.j, best.b.i, best.b.j]
   const info = (u, link) => { const s = averages(u, mode, team, lead(u), link).states; return { u, s, first: at(u, 1, team, lead(u), link), fifth: at(u, 5, team, lead(u), link) } }
   const order = p => [info(all[p.i], p.k), info(all[p.j], p.k)].sort((x, y) => tank(y) - tank(x))
@@ -265,7 +269,7 @@ function rotation({ team, lead, friend = team[0] }, mode, names, enemy) {
   const hp = all.reduce((a, u) => a + u.hp0 * (1 + lead(u).hp / 100), 0)
   const turnDmg = r => r.reduce((a, x) => a + Math.max(...x.s.map(s => s.peak)), 0) * 1.4
   const burst = Math.max(...rot.map(turnDmg)) * (1 - (enemy?.dr ?? 0) / 100)
-  return { leadOf: lead, linkFx: [best.a.k, best.b.k], rot, links, float, hp, burst, kills: enemy ? burst / enemy.hp : null, danger: enemy ? [...rot.flat(), ...float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) : [] }
+  return { leadOf: lead, pairs: used, linkFx: [best.a.k, best.b.k], rot, links, float, hp, burst, kills: enemy ? burst / enemy.hp : null, danger: enemy ? [...rot.flat(), ...float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) : [] }
 }
 
 // Pedidos de uma missão ou fase, tirados do texto em inglês. O amigo nunca conta, tal como no jogo.
@@ -330,8 +334,10 @@ export function simulate(res, phases, limit = Math.max(30, phases.length * 3)) {
     foe.left -= dealt
     if (foe.left <= 0) p++
   }
+  // Quem perde também se compara: conta o dano feito ao inimigo atual e quanto tempo a equipa aguentou.
+  const near = p < foes.length ? 0.45 * (1 - Math.max(0, foes[p].left) / foes[p].hp) + 0.45 * (1 - 1 / (t + 1 / (1 + Math.max(0, -hp) / max))) : 0
   const won = p >= foes.length && hp > 0, margin = Math.max(0, low) / max
-  return { won, turns: t, phase: Math.min(p + 1, foes.length), phases: foes.length, margin, worst, log, verdict: won ? (margin >= 0.35 ? 'passa' : 'arriscado') : 'falha', why: won ? null : hp <= 0 ? 'defesa' : 'dano', rank: won ? 2 + margin : p / foes.length }
+  return { won, turns: t, phase: Math.min(p + 1, foes.length), phases: foes.length, margin, worst, log, verdict: won ? (margin >= 0.35 ? 'passa' : 'arriscado') : 'falha', why: won ? null : hp <= 0 ? 'defesa' : 'dano', rank: won ? 2 + margin : (p + near) / foes.length }
 }
 // Confirmado na fonte: ATK 1 400 000 com multiplicador 150 dá um super de 3 500 000.
 export const superMult = e => 1 + (e.sa || 150) / 100
@@ -341,14 +347,33 @@ const sharedLinksOf = (res, r) => res.linkFx[r]
 // Todas as opções para um evento, as que passam primeiro.
 export function options(units, names, { phases = [], need = [], ...rest } = {}) {
   const hard = phases.length ? [...phases].sort((a, b) => b.atk - a.atk)[0] : null, enemy = hard && { ...hard, dr: enemyDr(hard) }
-  const all = Object.keys(MODES).filter(k => k !== 'win').map(k => { const r = build(units, k, names, { ...rest, need, enemy }); return { ...r, mode: k, sim: !r.error && phases.length ? simulate(r, phases) : null } })
+  const one = (k, low) => { const n = low ? names.low : names, r0 = build(units, k, n, { ...rest, need, enemy }), r = low ? lift(r0, names, enemy) : r0; return { ...r, mode: k, sim: !r.error && phases.length ? simulate(r, phases) : null } }
+  const all = Object.keys(MODES).filter(k => k !== 'win').map(k => { const r = one(k); if (!names.low || !r.sim) return r; const l = one(k, true); return l.sim.rank > r.sim.rank && l.missing.length <= r.missing.length ? l : r })
   if (!phases.length) return all
   const order = (a, b) => (b.sim?.rank ?? -1) - (a.sim?.rank ?? -1), good = all.filter(r => r.sim)
-  if (good.length) all.push(improve(good.sort(order), units, names, phases, need, enemy))
+  if (good.length) {
+    // As melhores equipas ficam com os pares que resultam melhor no combate, e não só com os que têm mais links.
+    for (const r of good.sort(order).slice(0, 4)) Object.assign(r, pairUp(r, names, phases))
+    all.push(pairUp(improve(good.sort(order), units, names, phases, need, enemy), names, phases))
+  }
   return all.sort((a, b) => order(a, b) || (b.mode === 'win') - (a.mode === 'win'))
 }
 
 // Parte das duas melhores equipas e troca cartas enquanto o combate estimado melhorar.
+// Com a equipa escolhida, experimenta os pares possíveis e fica com o que corre melhor no combate estimado.
+function pairUp(res, names, phases) {
+  const all = [...res.team, res.friend], value = r => r.sim.rank - (r.sim.won ? r.sim.turns / 200 : 0), ok = (i, j) => all[i].same !== all[j].same
+  let top = res
+  for (let a = 0; a < 7; a++) for (let b = a + 1; b < 7; b++) if (ok(a, b)) for (let c = 0; c < 7; c++) for (let d = c + 1; d < 7; d++) {
+    if (!ok(c, d) || [a, b].includes(c) || [a, b].includes(d)) continue
+    const r = { ...res, ...rotation({ team: res.team, lead: res.leadOf, friend: res.friend }, MODES[res.mode] ?? MODES.win, names, null, [a, b, c, d]) }
+    r.sim = simulate(r, phases)
+    if (value(r) > value(top) + 1e-6) top = r
+  }
+  if (top !== res && res.danger.length) { const enemy = phases.reduce((a, b) => b.atk > a.atk ? b : a); top.danger = [...top.rot.flat(), ...top.float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) }
+  return { ...top, kills: res.kills }
+}
+
 function improve(start, units, names, phases, need, enemy) {
   const key = r => r.sim.rank - (r.sim.won ? r.sim.turns / 200 : 0) - r.missing.length * 10
   const pool = [...new Set(start.flatMap(r => r.team))].slice(0, 30)
@@ -420,6 +445,7 @@ export function squads(units, names, need = []) {
   for (const mode of ['bal', 'def', 'atk', 'link']) for (const ty of TYPES) {
     const r = build(units, mode, names, { need, enemy: { ty, hp: 1, atk: 0, def: 0 } })
     if (!r.error && !r.missing.length) out.set(r.team.map(u => u.id).join(), r)
+    if (names.low) { const l = build(units, mode, names.low, { need, enemy: { ty, hp: 1, atk: 0, def: 0 } }); if (!l.error && !l.missing.length) out.set('1:' + l.team.map(u => u.id).join(), lift(l, names, null)) }
   }
   return [...out.values()]
 }
@@ -557,9 +583,9 @@ export function clashTeam(units, names, foe) {
     const subs = units.filter(u => !r.team.some(x => x.same === u.same))
       .map(u => ({ u, v: r.team.reduce((a, x) => { const b = boost(u.leader, x); return a + b.atk + b.def }, 0) + 60 * averages(u, MODES.bal, null, (x => { const b = boost(r.leader.leader, x); return { hp: b.hp, atk: b.atk, def: b.def } })(u)).score }))
       .sort((a, b) => b.v - a.v).slice(0, 10)
-    for (const { u } of subs) { const c = compose(r.team, names, u), sim = simulate(c, [foe]); if (!best || sim.rank - sim.turns / 200 > best.sim.rank - best.sim.turns / 200) best = { ...c, sim } }
+    for (const { u } of subs) for (const c of [compose(r.team, names, u), ...(names.low ? [lift(compose(r.team, names.low, u), names, null)] : [])]) { const sim = simulate(c, [foe]); if (!best || sim.rank - sim.turns / 200 > best.sim.rank - best.sim.turns / 200) best = { ...c, sim } }
   }
-  return best ?? { error: 'As cartas que sobram não chegam para uma equipa de 7.' }
+  return best ? pairUp(best, names, [foe]) : { error: 'As cartas que sobram não chegam para uma equipa de 7.' }
 }
 
 // ---- Dokkan Frontier ----

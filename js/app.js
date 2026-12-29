@@ -16,7 +16,14 @@ const current = () => acc.list.find(a => a.id === acc.on) ?? acc.list[0]
 // Leituras antigas guardaram como "por fazer" cartas já evoluídas a que só faltava treino (as acabadas em 0 ainda evoluem).
 for (const a of acc.list) for (const [i, o] of Object.entries(a.own)) if (o.step === 99) { if (i % 10) delete o.todo; delete o.step }
 let own = current().own, english = localStorage.getItem('en') === '1'
-const saveOwn = () => { current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count(); later() }
+// Nível dos links da conta ativa: 1 por omissão. A fonte só dá os valores do nível 1 e do 10.
+const linkLevel = () => current().links === 10 ? 10 : 1
+const setLinks = () => {
+  if (!db.links) return
+  const at = max => new Map(db.links.map(([i, n, d, top]) => [i, [n, max ? top ?? d : d, d, top]])), max = linkLevel() === 10
+  names.links = at(max); names.low = max ? { ...names, low: null, links: at(false) } : null
+}
+const saveOwn = () => { setLinks(); current().own = own; localStorage.setItem('contas', JSON.stringify(acc)); count(); later() }
 const db = {}, filter = { q: '', ty: '', r: '', cat: '', tab: '', sort: '' }
 let names, byId
 // Inimigos lidos de prints, por fase. Ficam neste telemóvel e só contam enquanto a fonte não tiver os dela.
@@ -28,7 +35,8 @@ async function load() {
   const [cards, nm, events, zb, missions, extra, meta, from, train, modes] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens', 'treino', 'modos'].map(json))
   if (!cards || !nm) { view.innerHTML = '<p class="empty">Não consegui carregar as cartas. Verifica a ligação à internet e abre a app outra vez.</p>'; return }
   Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {}, train: train ?? { g: {} }, modes: modes ?? { frontier: [] } })
-  names = { cats: new Map(nm.cats), links: new Map(nm.links.map(([i, n, d]) => [i, [n, d]])), catSet: new Set(nm.cats.map(c => c[1])) }
+  names = { cats: new Map(nm.cats), catSet: new Set(nm.cats.map(c => c[1])) }
+  db.links = nm.links; setLinks()
   byId = new Map(cards.map(c => [c.id, c]))
   // Prémios de missões que são cartas: a fonte só dá o número da primeira forma.
   const first = new Map(cards.flatMap(c => [c.id, ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => +m[1]))].map(i => [i, c])))
@@ -56,7 +64,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([5, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([7, own, foes, factor, (db.meta.at ?? '').slice(0, 10), linkLevel()], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 // Missões que o utilizador já fez, por conta.
 const did = JSON.parse(localStorage.getItem('feitas') ?? '{}'), isDone = id => (did[current().id] ?? []).includes(id)
@@ -74,6 +82,8 @@ const art = (c, o = own[c.id]) => { const l = stages(c); return o?.todo && l.len
 const card = (c, sub = '', img) => `<a class="unit" href="#/carta/${c.id}">${pic(c, img)}${lv(sub)}<span>${esc(c.name)}</span></a>`
 const banner = p => p ? `<img class="banner" loading="lazy" alt="" src="${p.startsWith('http') ? esc(p) : CDN + esc(p) + (/\.\w+$/.test(p) ? '' : '.png')}" onerror="this.remove()">` : ''
 const tr = s => english ? s ?? '' : pt(s)
+const LINK = [[/; plus an additional/g, ', e mais'], [/All enemies' DEF/gi, 'DEF dos inimigos'], [/chance of performing a critical hit/g, 'hipótese de crítico'], [/chance of evading enemy's attack \(including Super Attack\)/g, 'hipótese de esquivar (super ataques incluídos)'], [/reduces damage received by/g, 'dano recebido −'], [/Recovers?/gi, 'recupera'], [/when performing a Super Attack/g, 'ao fazer super ataque'], [/when HP is (\d+%) or (?:below|less)/g, 'com HP a $1 ou menos'], [/ (?:and|&) /g, ' e '], [/− (\d)/g, '−$1'], [/\+ (\d)/g, '+$1']]
+const linkText = s => english ? s ?? '' : LINK.reduce((t, [a, b]) => t.replace(a, b), s ?? '?').replace(/^./, x => x.toUpperCase())
 const text = s => esc(tr(s)).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\*(.+)\*$/gm, '<b class="dim">$1</b>')
 
 function cartas() {
@@ -281,7 +291,7 @@ function carta(id) {
     <h3>Passiva: ${esc(f.pn)}</h3><div class="pre">${text(f.pd)}</div>${f.active ? `<h3>Active Skill</h3><div class="pre">${text(f.active)}</div>` : ''}
     <details class="box"><summary><b>Ver mais</b> <span class="dim">potencial, links e categorias</span></summary>${Object.entries(c.other ?? {}).map(([k, v]) => `<details><summary>${esc(k)}</summary><div class="pre">${text(v)}</div></details>`).join('')}
     ${['UR', 'LR'].includes(c.r) ? potencial(c, form) : ''}
-    <h3>Links</h3><div class="chips">${c.links.map(i => `<span title="${esc(names.links.get(i)?.[1])}">${esc(names.links.get(i)?.[0])}</span>`).join('')}</div>
+    <h3>Links</h3><div class="chips">${c.links.map(i => `<span>${esc(names.links.get(i)?.[0])}</span>`).join('')}</div><table><tr><th>Link</th><th>Nível 1</th><th>Nível 10</th></tr>${c.links.map(i => names.links.get(i)).filter(Boolean).map(l => `<tr><td>${esc(l[0])}</td><td>${esc(linkText(l[2]))}</td><td>${esc(linkText(l[3]))}</td></tr>`).join('')}</table>
     <h3>Categorias</h3><div class="chips">${c.cats.map(i => `<span>${esc(names.cats.get(i))}</span>`).join('')}</div></details>
     <p><button id="lang">${english ? 'Ver em português' : 'Ver texto original (inglês)'}</button></p><p class="dim"><a style="color:inherit" href="https://dokkan.fyi/characters/${c.id}">Ver no DOKKAN.FYI</a></p>`
     $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
@@ -350,7 +360,7 @@ function refresh() {
   worker?.terminate(); worker = null
   const p = verdicts()
   // Se a app fechou antes de testar as cartas grátis, só as volta a testar nos ecrãs que as mostram.
-  if (mine.length < 6 || (p && (p.gifts || !/^#\/(plano|gratis)/.test(location.hash))) || broken === mark) return
+  if (mine.length < 6 || (p && (p.gifts || !/^#\/(plano|gratis|novidades)/.test(location.hash))) || broken === mark) return
   const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.flatMap(z => z.senemy ? [`z/${z.id}`, `zn/${z.id}`] : [`z/${z.id}`])]
   const fights = [...new Set(all)].map(key => ({ key, x: context(...key.split('/')) })).filter(f => f.x.phases.length).map(({ key, x }) => ({ key, phases: harder(x.phases, factor), need: x.rules.flatMap(r => requirements(r, names)), ban: x.rules.flatMap(r => [...(banned(r) ?? [])]) }))
   const w = worker = Object.assign(new Worker('js/calculo.js', { type: 'module' }), { mark, id })
@@ -360,13 +370,13 @@ function refresh() {
     if (worker !== w) return
     if (data.soon) { quick = { mark, id, ...data.soon }; if (atHome()) inicio(); return }
     if (data.p) return say(text(Math.round(data.p * 90)))
-    if (data.gifts) { w.terminate(); worker = null; if (plans[id]?.stamp !== mark) return; plans[id].gifts = data.gifts; localStorage.setItem('planos', JSON.stringify(plans)); if (/^#\/gratis/.test(location.hash)) gratis(); const el = $('#free'); if (el) el.innerHTML = freeBox(verdicts()); return }
+    if (data.gifts) { w.terminate(); worker = null; if (plans[id]?.stamp !== mark) return; plans[id].gifts = data.gifts; localStorage.setItem('planos', JSON.stringify(plans)); if (/^#\/gratis/.test(location.hash)) gratis(); if (/^#\/novidades/.test(location.hash)) novidades(); const el = $('#free'); if (el) el.innerHTML = freeBox(verdicts()); return }
     plans[id] = { stamp: mark, ...data.out }; localStorage.setItem('planos', JSON.stringify(plans))
     if (location.hash.startsWith('#/plano')) plano()
     if (atHome()) inicio()
   }
   w.onerror = e => { console.error(e); w.terminate(); if (worker === w) worker = null; broken = mark; say('O cálculo falhou. Fecha a app, volta a abri-la e tenta outra vez.') }
-  w.postMessage({ names, fights, gift: wanted().filter(c => origin(c).length).map(c => [c, { form: forms(c).at(-1), dupes: 0, todo: true }]), list: urgent().blocks.filter(b => b.x.phases.length).flatMap(b => b.ms.map(m => chore(b, m))), ready: mine.filter(([, o]) => !o.todo), full: mine.map(([c, o]) => [c, maxed(c, o)]) })
+  w.postMessage({ names, fights, gift: [...new Set([...wanted().filter(c => origin(c).length), ...db.extra.sum.flatMap(s => starsOf(s)).filter(c => ['UR', 'LR'].includes(c.r) && !own[c.id])])].map(c => [c, { form: forms(c).at(-1), dupes: 0, todo: true }]), list: urgent().blocks.filter(b => b.x.phases.length).flatMap(b => b.ms.map(m => chore(b, m))), ready: mine.filter(([, o]) => !o.todo), full: mine.map(([c, o]) => [c, maxed(c, o)]) })
 }
 const atHome = () => /^(#\/inicio)?$/.test(location.hash)
 
@@ -406,7 +416,7 @@ function inicio() {
     ${seq.length ? sect('seq', '📋 A minha sequência', `${seq.length} cartas por evoluir`, `<div class="grid box5">${seq.slice(0, 5).map((x, i) => card(x.c, `${i + 1}.º`, art(x.c))).join('')}</div><p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver os passos e os eventos ›</a></p>`) : ''}`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
-const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
+const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '🌟 Summon e novidades', 'Que summons compensam para a tua box, cartas novas e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
 function mais() { view.innerHTML = MORE }
 
 function plano() {
@@ -444,18 +454,19 @@ function superAtaque(c) {
     `${now.slice(0, 3).map(row).join('')}${more('Mais cartas que se farmam agora', now.slice(3))}${more('Só uma vez ou só às vezes', l.filter(x => x.on === 1))}${more('Eventos fechados agora', l.filter(x => x.on === 0))}${more('Sem origem conhecida', l.filter(x => x.on < 0))}
     <p class="dim">${l.length ? 'A percentagem é a hipótese de cada carta usada no treino subir 1 nível. ' : ''}Em qualquer carta também servem o Elder Kai (100%) e o Elder Kai (Dozing) (30%).</p>`)
 }
+const starsOf = s => [...new Set((s.top ?? []).map(([id]) => db.formOf.get(id)).filter(Boolean))]
 const wanted = () => db.cards.filter(c => c.free && ['UR', 'LR'].includes(c.r) && !own[c.id])
 const giftRow = (c, g) => { const o = origin(c); return `<div class="row task"><div style="flex:0 0 60px">${card(c, '', stages(c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(c.name)}</b> <span class="dim">${c.r} ${c.ty}</span>${g ? `<div style="color:var(--accent)">Com ela completa, passas mais ${g.wins.length} combate${g.wins.length === 1 ? '' : 's'} do que hoje</div>${g.only ? `<div class="dim">${g.only} desses não consegues só com as cartas da tua sequência.</div>` : ''}` : ''}${o.slice(0, 2).map(x => placeRow(x)).join('') || places(c).slice(0, 1).map(placeRow).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>` }
 const freeBox = p => {
   if (!p.gifts) return '<p class="dim">A testar também as cartas grátis que te faltam…</p>'
-  const free = p.gifts.filter(g => byId.has(g.id) && !own[g.id])
+  const free = p.gifts.filter(g => byId.get(g.id)?.free && !own[g.id])
   return sect('gratis', '🎁 Cartas grátis que te faltam', free.length ? `${free.length} ajudam a passar o que falta` : 'nenhuma dá combates novos', `${free.slice(0, 3).map(g => giftRow(byId.get(g.id), g)).join('')}<p style="margin-bottom:0"><a style="color:var(--accent)" href="#/gratis">Ver todas, também as que são só para a coleção ›</a></p>`, true)
 }
 function gratis() {
   if (inBox().length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu saber que cartas te faltam.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return }
   const p = verdicts()
   if (!p?.gifts) { refresh(); if (p) progressText = 'A testar as cartas grátis nas tuas equipas…'; view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`; return }
-  const help = p.gifts.filter(g => byId.has(g.id) && !own[g.id]), ids = new Set(help.map(g => g.id)), rest = wanted().filter(c => !ids.has(c.id)), can = rest.filter(c => origin(c).length), no = rest.filter(c => !origin(c).length)
+  const help = p.gifts.filter(g => byId.get(g.id)?.free && !own[g.id]), ids = new Set(help.map(g => g.id)), rest = wanted().filter(c => !ids.has(c.id)), can = rest.filter(c => origin(c).length), no = rest.filter(c => !origin(c).length)
   const part = (k, t, d, l, open) => l.length ? sect(k, t, `${l.length} carta${l.length === 1 ? '' : 's'}`, `<p class="dim">${d}</p>${l.join('')}`, open) : ''
   view.innerHTML = `<p class="dim">Cartas UR e LR que se ganham sem summons e que ainda não tens. Toca numa para ver as medalhas.</p>
     ${part('g1', '🎁 Ajudam a passar o que falta', 'Os números são por carta e repetem-se entre elas: não se somam.', help.map(g => giftRow(byId.get(g.id), g)), true) || '<p class="box">Nenhuma te dá combates novos. As da tua sequência ajudam mais.</p>'}
@@ -732,7 +743,7 @@ function team(r, x, items, noMem, boss, line) {
   const slot = (u, sub) => { const i = r.team.indexOf(u); return i < 0 ? card(u, sub) : `<button class="unit" data-swap="${i}" aria-label="Ver alternativas a ${esc(u.name)}">${pic(u)}${lv(sub)}<span>${esc(u.name)}</span></button>` }
   const mem = memories(db.extra.mem, r.team, r.mode, names, { ban: noMem })
   const advice = r.sim?.why === 'defesa' || (r.sim && r.sim.margin < 0.35) ? 'Leva itens de cura e de redução de dano para os turnos em que o HP desce mais.' : r.sim?.why === 'dano' ? 'Leva itens que sobem o ataque ou mudam esferas de Ki.' : 'Leva um item de cura e um de redução de dano, só por segurança.'
-  const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum</span><div class="rot">${rot.map((y, j) => slot(y.u, j ? '2.º' : '1.º')).join('')}</div>`
+  const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum, a nível ${linkLevel()}</span><div class="rot">${rot.map((y, j) => slot(y.u, j ? '2.º' : '1.º')).join('')}</div>`
   return `<div class="six">${slot(r.leader, r.leader.own.todo ? 'LÍDER ⬆' : 'LÍDER')}${r.team.slice(1).map(u => slot(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
   <div class="box res"><div><b>HP</b><br><span class="dim">${num(r.hp)}</span></div>${r.sim ? `<span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span><div><span class="dim">${esc(line(r))}</span></div>` : ''}</div>${r.missing.length ? '<p class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</p>' : ''}
   <p class="dim">${MODES[r.mode].d} Toca numa carta para veres por quem a podes trocar.${r.team.some(u => u.own.todo) ? ` Por completar: ${r.team.filter(u => u.own.todo).map(u => esc(u.name)).join(', ')}.` : ''}</p><div class="box alt" hidden></div>${r.orig ? '<p><button data-back>Voltar à equipa original</button></p>' : ''}
@@ -764,16 +775,26 @@ function missoes() {
 
 function novidades() {
   const day = d => new Date(d).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long' }), recent = [...db.cards].sort((a, b) => (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')).slice(0, 12)
-  view.innerHTML = `<p class="dim">Dados atualizados a ${db.meta.at ? new Date(db.meta.at).toLocaleString('pt-PT', { dateStyle: 'long', timeStyle: 'short' }) : 'data desconhecida'}</p><h2>Cartas novas, EZA e Super EZA</h2><div class="grid">${recent.map(c => card(c, { eza: 'EZA', seza: 'SEZA' }[c.rel.latest_type])).join('')}</div>
-  <h2>Banners</h2>${db.extra.sum.map(s => `<div class="box">${banner(s.img)}<b>${esc(s.name)}</b><div class="dim">até ${day(s.to)}</div></div>`).join('')}<h2>Notícias do jogo</h2>${db.extra.news.map(n => `<a class="box" href="https://dokkan.fyi/news/${n.id}"><b>${esc(n.t)}</b><div class="dim">${day(n.at)}</div></a>`).join('')}
+  const p = inBox().length >= 6 ? verdicts() : null, gift = new Map((p?.gifts ?? []).map(g => [g.id, g]))
+  if (inBox().length >= 6 && !p?.gifts) refresh()
+  // Cada summon: as cartas em destaque, a cores as que o utilizador tem, e quantos combates novos dá cada uma das outras.
+  const summon = s => {
+    const l = starsOf(s), miss = l.filter(c => !own[c.id]), n = c => gift.get(c.id)?.wins.length ?? 0, best = [...miss].sort((a, b) => n(b) - n(a)), all = new Set(best.flatMap(c => gift.get(c.id)?.wins ?? [])).size, each = s.rate && s.rate[1] ? s.rate[0] / s.rate[1] : 0
+    const says = !Object.keys(own).length ? 'Marca as tuas cartas para eu te dizer se compensa.' : !miss.length ? 'Já tens todas as cartas em destaque. Aqui só tiras cópias.' : !p?.gifts ? 'A testar quanto te ajuda cada carta. Demora uns minutos, podes ir usando a app.' : all ? `A que mais te ajuda é ${esc(best[0].name)}: mais ${n(best[0])} combates. Todas juntas davam ${all}.` : 'Nenhuma das que te faltam te ajuda a passar muito mais do que hoje.'
+    const under = c => own[c.id] ? '<b style="color:var(--ok,#5fdc8c)">✓ Tens</b>' : !['UR', 'LR'].includes(c.r) ? '<span class="dim">Só coleção</span>' : !p?.gifts ? '<span class="dim">…</span>' : n(c) ? `<b style="color:var(--accent)">+${n(c)} combates</b>` : '<span class="dim">Ajuda pouco</span>'
+    return `<div class="box">${banner(s.img)}<b>${esc(s.name)}</b><div class="dim">até ${day(s.to)} · tens ${l.length - miss.length} de ${l.length} em destaque</div><p>${says}</p><div class="grid">${[...best, ...l.filter(c => own[c.id])].map(c => `<div class="pull ${own[c.id] ? '' : 'off'}">${card(c)}${under(c)}</div>`).join('')}</div>${each ? `<p class="dim" style="margin-bottom:0">Cada carta SSR em destaque sai em cerca de ${each.toLocaleString('pt-PT', { maximumFractionDigits: 1 })}% das summons normais. Numa multi de 10, sem contar com a SSR garantida, a hipótese de tirar uma em concreto anda pelos ${Math.round((1 - (1 - each / 100) ** 10) * 100)}%.</p>` : ''}</div>`
+  }
+  view.innerHTML = `<h2>Summons abertos</h2><p class="dim">A cores as cartas que tens, a preto e branco as que não tens. "Combates" são os que hoje não passas e passarias com a carta evoluída ao máximo. Os números repetem-se entre cartas, não se somam. Abaixo de 5 digo que ajuda pouco.</p>${db.extra.sum.map(summon).join('') || '<p class="empty">Não há summons abertos.</p>'}<p class="dim">Dados atualizados a ${db.meta.at ? new Date(db.meta.at).toLocaleString('pt-PT', { dateStyle: 'long', timeStyle: 'short' }) : 'data desconhecida'}</p><h2>Cartas novas, EZA e Super EZA</h2><div class="grid">${recent.map(c => card(c, { eza: 'EZA', seza: 'SEZA' }[c.rel.latest_type])).join('')}</div>
+  <h2>Notícias do jogo</h2>${db.extra.news.map(n => `<a class="box" href="https://dokkan.fyi/news/${n.id}"><b>${esc(n.t)}</b><div class="dim">${day(n.at)}</div></a>`).join('')}
   <p class="dim">Dados e imagens: <a style="color:inherit" href="https://dokkan.fyi">DOKKAN.FYI</a>. App de fãs, sem ligação à Bandai Namco.</p>`
 }
 
 function contas() {
   const draw = () => {
-    view.innerHTML = `<p class="dim">Cada conta tem a sua box. As equipas são feitas com as cartas da conta ativa.</p>${acc.list.map(a => `<div class="box"><div class="row"><div><b>${esc(a.name)}</b><div class="dim">${Object.keys(a.own).length} cartas marcadas</div></div>${a.id === current().id ? '<span class="v passa">Ativa</span>' : `<button data-use="${a.id}">Usar esta</button>`}</div><div class="seg"><button data-name="${a.id}">Mudar nome</button>${acc.list.length > 1 ? `<button data-del="${a.id}">Apagar</button>` : ''}</div></div>`).join('')}<button class="main" id="add">Adicionar conta</button>`
+    view.innerHTML = `<p class="dim">Cada conta tem a sua box. As equipas são feitas com as cartas da conta ativa. As previsões contam os links todos a nível 1. Só vale a pena pores nível 10 se os tiveres quase todos no máximo, senão as previsões saem boas demais.</p>${acc.list.map(a => `<div class="box"><div class="row"><div><b>${esc(a.name)}</b><div class="dim">${Object.keys(a.own).length} cartas marcadas</div></div>${a.id === current().id ? '<span class="v passa">Ativa</span>' : `<button data-use="${a.id}">Usar esta</button>`}</div><p><b>🔗 Nível dos links nas previsões</b></p><div class="seg">${[1, 10].map(n => `<button data-links${n}="${a.id}" aria-pressed="${(a.links === 10) === (n === 10)}">Nível ${n}</button>`).join('')}</div><div class="seg"><button data-name="${a.id}">Mudar nome</button>${acc.list.length > 1 ? `<button data-del="${a.id}">Apagar</button>` : ''}</div></div>`).join('')}<button class="main" id="add">Adicionar conta</button>`
     const on = (k, fn) => view.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => { fn(acc.list.find(a => a.id === +b.dataset[k])); own = current().own; saveOwn(); draw() })
     on('use', a => { acc.on = a.id })
+    on('links1', a => { delete a.links }); on('links10', a => { a.links = 10 })
     on('name', a => { a.name = prompt('Nome da conta', a.name)?.trim().slice(0, 24) || a.name })
     on('del', a => { if (confirm(`Apagar "${a.name}" e as ${Object.keys(a.own).length} cartas marcadas nela? Não dá para recuperar.`)) { acc.list = acc.list.filter(x => x !== a); delete games[a.id]; saveGames(); delete did[a.id]; localStorage.setItem('feitas', JSON.stringify(did)); if (acc.on === a.id) acc.on = acc.list[0].id } })
     $('#add').onclick = () => { const id = Math.max(...acc.list.map(a => a.id)) + 1; acc.list.push({ id, name: `Conta ${id}`, own: {} }); saveOwn(); draw() }
@@ -784,7 +805,7 @@ function contas() {
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
 // Botão da barra de baixo a que cada ecrã pertence.
 const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio' }
-const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Summon e novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'inicio', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.inicio

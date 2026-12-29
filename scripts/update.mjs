@@ -1,4 +1,4 @@
-// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|origens|treino|modos|extra|retratos] (sem argumento: tudo)
+// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|links|events|zbattles|missions|origens|treino|modos|extra|retratos] (sem argumento: tudo)
 import fs from 'node:fs'
 import { get, part, props, parseCard, parseClash } from './fyi.mjs'
 
@@ -42,7 +42,7 @@ async function cards() {
     if (++n % 100 === 0) { console.log(`cartas lidas: ${n}`); const done = new Set(out.map(x => x.id)); save('cards', [...out, ...[...old.values()].filter(x => !done.has(x.id))]) }
   }
   save('cards', out)
-  save('names', { links: first.link_skills.map(l => [l.id, l.name, flat(l.description)]), cats: first.categories.map(c => [c.id, c.name]) })
+  save('names', { links: load('names', {}).links ?? [], cats: first.categories.map(c => [c.id, c.name]) })
   console.log(`cartas: ${out.length} (${n} lidas de novo)`)
 }
 
@@ -55,6 +55,22 @@ const enemy = e => ({
 const medals = l => [...new Set((l ?? []).filter(d => d.item_type === 'AwakeningItem' && d.item).map(d => flat(d.item.name)))]
 // Medalhas de uma Extreme Z-Battle e o primeiro nível que as dá.
 const levels = s => { const out = {}; for (const c of s?.check_points ?? []) for (const n of medals((c.normal_reward_tables ?? []).flatMap(t => t.normal_rewards ?? []))) out[n] = Math.min(out[n] ?? 99, c.level); return Object.entries(out) }
+
+// Links: nome e efeito no nível 1 e no nível 10 (a fonte não dá os do meio). O nível 10 só vem na página de cada carta.
+async function links() {
+  const list = (await props('characters')).link_skills, nm = load('names', {}), old = nm.links ?? [], top = new Map(old.filter(l => l[3]).map(l => [l[0], l[3]]))
+  const left = new Set(list.map(l => l.id).filter(i => !top.has(i))), cards = load('cards', [])
+  // Poucas cartas chegam para os cobrir todos: lê-se sempre a que tem mais links em falta. Um link já lido confirma-se de vez em quando.
+  const again = list[Math.floor(now / 864e5) % list.length].id; left.add(again)
+  for (let n = 0; left.size && n < 90; n++) {
+    const missing = c => c.links.filter(i => left.has(i)).length, c = cards.reduce((a, b) => missing(b) > missing(a) ? b : a)
+    if (!missing(c)) break
+    for (const l of (await props(`characters/${c.id}`)).character.link_skills) { const d = l.levels.find(x => x.level === 10); if (d) top.set(l.id, flat(d.description)) }
+    c.links.forEach(i => left.delete(i))
+  }
+  save('names', { ...nm, links: list.map(l => [l.id, l.name, flat(l.description), ...(top.has(l.id) ? [top.get(l.id)] : [])]) })
+  console.log(`links: ${list.length}, ${top.size} com o nível 10`)
+}
 
 async function events() {
   const old = new Map(load('events', []).flatMap(a => a.quests).map(q => [q.id, q])), areas = await pages('stages/events', 'areas'), out = []
@@ -179,7 +195,12 @@ async function modos() {
 
 async function extra() {
   const mem = (await pages('support-memories', 'supportMemories')).map(m => ({ id: m.id, name: m.name, d: flat(m.description), film: m.support_film?.name, all: m.lasts_entire_battle, fx: (m.effects ?? []).map(e => [e.type, e.values, e.turns, e.calculation]) }))
-  const sum = (await pages('summons', 'summons')).map(s => ({ id: s.id, name: flat(s.name), d: flat(s.description_text), from: s.starts_at, to: s.ends_at, img: s.banner }))
+  const sum = []
+  for (const s of await pages('summons', 'summons')) {
+    // Cartas em destaque e, na summon normal, a % de sair uma SSR em destaque e entre quantas se reparte.
+    const x = (await props(`summons/${s.id}`)).summon, r = x?.steps?.flatMap(p => p.rates).find(p => p.type === 'normal')?.rarities.find(p => p.rarity === 3)
+    sum.push({ id: s.id, name: flat(s.name), d: flat(s.description_text), from: s.starts_at, to: s.ends_at, img: s.banner, top: (x?.featured_characters ?? []).map(c => [c.character_id, c.character.rarity_text, c.new]), ...(r && { rate: [+r.featured_rate, r.featured_amount] }) })
+  }
   const news = (await props('news')).announcements.data.map(x => ({ id: x.id, t: flat(x.title), at: x.start_at, tab: x.tab, img: x.banner }))
   save('extra', { mem, sum, news })
   console.log(`memories: ${mem.length}, banners: ${sum.length}, notícias: ${news.length}`)
@@ -201,7 +222,7 @@ async function retratos() {
   console.log(`retratos: ${ids.length} (${ids.length - old.ids.length} novos)`)
 }
 
-const jobs = { cards, events, zbattles, missions, origens, treino, modos, extra, retratos }, only = process.argv.slice(2)
+const jobs = { cards, links, events, zbattles, missions, origens, treino, modos, extra, retratos }, only = process.argv.slice(2)
 for (const [name, job] of Object.entries(jobs)) {
   if (only.length && !only.includes(name)) continue
   // Uma fonte com erro não pode estragar nem parar as restantes: os dados anteriores ficam.

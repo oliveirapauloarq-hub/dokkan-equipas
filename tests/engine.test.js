@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, unit, build, simulate, forms, potential } from '../js/engine.js'
+import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, unit, build, simulate, forms, potential, linkFx, clashTeam } from '../js/engine.js'
 import { parseCard } from '../scripts/fyi.mjs'
 
 const read = n => JSON.parse(fs.readFileSync(new URL(`../data/${n}.json`, import.meta.url), 'utf8'))
@@ -229,4 +229,25 @@ test('Frontier: dois grupos de 3, com as cartas e o líder pedidos', async () =>
   assert.ok(g.team.filter(u => u.catNames.includes(cat)).length >= 3); assert.equal(g.missing.length, 0)
   assert.ok(!g.noLeader && g.groups.some(x => x[0].u.id === boss.id))
   assert.ok(groups(units.slice(0, 4), names).error)
+})
+
+test('links: valores do nível 1 e do nível 10', () => {
+  const fx = d => Object.fromEntries(Object.entries(linkFx(d)).filter(([, v]) => v))
+  assert.deepEqual(fx('DEF + 20%'), { def: 20 })
+  assert.deepEqual(fx("Ki +2 and ATK, DEF & chance of evading enemy's attack (including Super Attack) +5%"), { atk: 5, def: 5, ki: 2, dodge: 5 })
+  assert.deepEqual(fx('Ki +2 and ATK & chance of performing a critical hit +5%'), { atk: 5, ki: 2, crit: 5 })
+  assert.deepEqual(fx("All enemies' DEF -10% and Ki +2"), { ki: 2 })
+  assert.deepEqual(fx('Recovers 5% HP and reduces damage received by 5%'), { dr: 5 })
+  assert.ok(nm.links.every(l => l[3]), 'todos os links têm o nível 10')
+})
+
+test('links a nível 10 nunca dão uma equipa pior do que a nível 1', () => {
+  const cards = read('cards').filter(c => c.free && ['UR', 'LR'].includes(c.r)).slice(0, 30)
+  const top = { ...names, low: names, links: new Map(nm.links.map(([i, n, , d]) => [i, [n, d]])) }
+  const units = cards.map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names))
+  for (const atk of [3e5, 1.2e6]) {
+    const foe = { n: 'x', ty: 'AGL', cl: 'Extreme', hp: 3e7, atk, def: 1e5, hits: 5, sup: 1, sk: [] }
+    const a = clashTeam(units, names, foe).sim, b = clashTeam(units, top, foe).sim
+    assert.ok(b.rank >= a.rank - 0.02, `${atk}: ${a.rank} → ${b.rank}`)
+  }
 })
