@@ -1,7 +1,8 @@
 // Motor de equipas. Os valores são estimativas feitas a partir do texto das cartas, não uma simulação do combate.
 const TYPES = ['AGL', 'TEQ', 'INT', 'STR', 'PHY']
 const CHANCE = { great: 70, high: 50, medium: 30, rare: 20, low: 15 }
-const DAMAGE = [['super-ultimate', 700], ['super-intense', 700], ['ultimate', 550], ['mega-colossal', 570], ['colossal', 425], ['immense', 505], ['supreme', 430], ['extreme', 355], ['mass', 355], ['huge', 280], ['destructive', 280], ['', 200]]
+// [texto, normal, com EZA], ao nível máximo do super. Fonte: dokkanstats.com/en/guides/super-attack-multipliers-4qw796
+const DAMAGE = [['super-ultimate', 740, 840], ['super-intense', 740, 840], ['ultimate', 740, 840], ['mega-colossal', 570, 620], ['colossal', 425, 450], ['immense', 505, 630], ['supreme', 430, 530], ['extreme', 355, 430], ['mass', 355, 430], ['huge', 290, 340], ['destructive', 290, 340], ['', 200, 300]]
 
 const quoted = s => [...s.matchAll(/"([^"]+)"/g)].map(m => m[1])
 
@@ -55,16 +56,21 @@ function when(h) {
   return c
 }
 
+// Bónus da fase de ataque ("ao atacar", "por cada ataque recebido"…): multiplicam os do início do turno, não se somam.
+// shortcut: as esferas apanhadas contam no início do turno, porque as fontes não dizem; mudar se aparecer confirmação.
+const inAttack = h => /\battack(?:s|ing|ed)?\b|\bevad/i.test(h.replace(/attacking in the same turn/gi, ''))
+// Destes, os que só contam depois de a própria carta atacar.
+const ownAttack = h => inAttack(h) && !/receiv|evad|in battle/i.test(h)
 export function parsePassive(text = '') {
   const fx = []
   let cond = when('')
   for (const raw of text.replace(/\n+(?![-*\n])/g, ' ').split('\n')) {
     const line = raw.trim()
-    if (/^\*[^*].*\*$/.test(line)) { cond = when(line.slice(1, -1)); continue }
+    if (/^\*[^*].*\*$/.test(line)) { cond = { ...when(line.slice(1, -1)), late: inAttack(line), own: ownAttack(line) }; continue }
     if (!line) continue
     const forever = line.includes('[∞]'), once = line.includes('[1x]')
     const cut = line.search(/\b(?:All )?allies'|\ballies' |for allies whose/i), self = cut < 0 ? line : /^(?:- )?(?:\[[^\]]+\] )*(?:All allies|"|Super Class|Extreme Class|[A-Z]{3} Type)/.test(line) ? '' : line.slice(0, cut)
-    const inner = when(line), base = { ...cond, from: Math.max(cond.from, inner.from), turns: +(line.match(/for (\d+) turns/)?.[1] ?? 0), once, forever }
+    const inner = when(line), tail = line.match(/(?:when|for every|with each|after|upon|per) .*$/i)?.[0] ?? '', base = { ...cond, late: cond.late || inAttack(tail), own: cond.own || ownAttack(tail), from: Math.max(cond.from, inner.from), turns: +(line.match(/for (\d+) turns/)?.[1] ?? 0), once, forever }
     const perAlly = line.match(/per (?:"[^"]+"(?: or )?)+ Category ally/i)
     const push = (k, v, max) => fx.push({ ...base, ...(perAlly && { every: true, cats: quoted(perAlly[0]), need: 0, ally: true }), ...(cond.every && cond.cats.length && { ally: true, need: 0 }), k, v, max: max ? +max : 0 })
     const scan = (s, pre) => {
@@ -98,13 +104,14 @@ export function parsePassive(text = '') {
 export function parseSA(list = []) {
   let best = { mult: 0 }
   for (const s of list) {
-    const d = s.d.toLowerCase(), eza = /extreme\)/i.test(s.n), lr = /18/.test(s.ki)
+    const d = s.d.toLowerCase(), eza = /extreme\)/i.test(s.n)
     const word = DAMAGE.find(([w]) => d.includes(w ? `${w} damage` : 'damage'))
     if (!word) continue
     const perma = /raises atk[^.]*?(?!for)/.test(d) && !/for \d+ turns?/.test(d.match(/raises[^.]*?(?=causes|$)/)?.[0] ?? '')
-    const up = k => { const m = d.match(new RegExp(`(massively |greatly )?raises (?:atk & def|${k})`)); return m ? { massively: 100, greatly: 50 }[m[1]?.trim()] ?? 30 : 0 }
+    const up = k => { const m = d.match(new RegExp(`(massively |greatly )?raises (?:atk & def|${k})`)); return m ? { massively: 100, greatly: 50 }[m[1]?.trim()] ?? (m[0].includes('&') ? 20 : 30) : 0 }
     const turns = +(d.match(/for (\d+) turns?/)?.[1] ?? (perma ? 99 : 1))
-    const x = { mult: word[1] + (eza ? (lr ? 50 : 100) : 0), atk: up('atk'), def: up('def'), turns, control: /stun|seal/.test(d) ? 40 : /lowers? atk|lowers atk/.test(d) ? 20 : 0 }
+    // Um aumento permanente já vem dentro do multiplicador anunciado: tira-se uma vez, porque volta a entrar em at().
+    const x = { mult: word[eza ? 2 : 1] - (turns > 90 ? up('atk') : 0), atk: up('atk'), def: up('def'), turns, control: /stun|seal/.test(d) ? 40 : /lowers? atk|lowers atk/.test(d) ? 20 : 0 }
     if (x.mult >= best.mult) best = x
   }
   return best
@@ -117,8 +124,10 @@ export function forms(c) { return ['base', ...(c.eza ? ['eza'] : []), ...(c.seza
 export function unit(c, own, names) {
   const f = { ...c.base, ...(own.form !== 'base' ? c.eza : null), ...(own.form === 'seza' ? c.seza : null) }
   const s = k => (own.form !== 'base' && c.st[k].eza) || c.st[k].max, p = DUPES[own.dupes ?? 0]
+  const sa = parseSA(f.sa)
+  if (sa.mult) sa.mult += 50 * p // 5% por nível do "Super Attack Boost", que chega a 10 com o potencial todo aberto
   return {
-    ...c, own, f, catNames: c.cats.map(i => names.cats.get(i)), leader: parseLeader(f.leader), fx: parsePassive(f.pd), sa: parseSA(f.sa),
+    ...c, own, f, catNames: c.cats.map(i => names.cats.get(i)), leader: parseLeader(f.leader), fx: parsePassive(f.pd), sa,
     hp0: s('hp') + (c.hp?.[0] ?? 0) * p, atk0: s('atk') + (c.hp?.[1] ?? 0) * p, def0: s('def') + (c.hp?.[2] ?? 0) * p,
     kiMul: Math.max(...Object.values(c.ki ?? { 12: 140 })) / 100,
   }
@@ -126,7 +135,8 @@ export function unit(c, own, names) {
 
 // Estado de uma carta no turno t. Uma carta fixa entra de dois em dois turnos.
 export function at(u, t, team, lead = { atk: 200, def: 200, hp: 200 }, link = { atk: 0, def: 0, ki: 0 }, support = { atk: 0, def: 0, dr: 0 }) {
-  const v = { atk: 0, def: 0, dr: 0, dodge: 0, crit: 0, guard: 0, extra: 0, heal: 0, control: u.sa.control ?? 0, ki: 0, team_atk: 0, team_def: 0, team_dr: 0, team_dodge: 0, team_crit: 0 }
+  const v = { atk: 0, def: 0, dr: 0, dodge: 0, crit: 0, guard: 0, extra: 0, heal: 0, control: u.sa.control ?? 0, ki: 0, team_atk: 0, team_def: 0, team_dr: 0, team_dodge: 0, team_crit: 0, late_atk: 0, late_def: 0 }
+  let pre = 0 // bónus de DEF que ainda não existe quando os inimigos batem antes de a carta atacar
   const seen = Math.ceil(t / 2), others = team ? team.filter(x => x !== u) : null
   for (const e of u.fx) {
     if (t < e.from || t > e.to) continue
@@ -140,25 +150,39 @@ export function at(u, t, team, lead = { atk: 200, def: 200, hp: 200 }, link = { 
     else if (e.forever && !e.ally) n = e.max ? seen : 1
     if (e.once && !e.forever && e.turns && t > e.from + e.turns) continue
     const x = Math.min(e.max || (e.every && !e.ally && !e.forever ? e.v * 3 : Infinity), Math.abs(e.v) * n) * Math.sign(e.v) * w
-    v[e.k] = ['guard', 'extra', 'heal', 'control'].includes(e.k) ? Math.max(v[e.k], x) : (v[e.k] ?? 0) + x
+    const k = e.late && (e.k === 'atk' || e.k === 'def') ? 'late_' + e.k : e.k
+    if (k === 'late_def' && e.own && x > 0) pre += x - (e.forever && seen > 1 && !e.ally ? Math.min(x, e.max || Infinity, e.v * (e.every ? (seen - 1) * 2 : e.max ? seen - 1 : 1) * w) : 0)
+    v[k] = ['guard', 'extra', 'heal', 'control'].includes(e.k) ? Math.max(v[k], x) : (v[k] ?? 0) + x
   }
   const stack = u.sa.turns > 90 ? seen : Math.min(seen, Math.ceil(u.sa.turns / 2)) || 0
   const cap = (x, m) => Math.max(0, Math.min(m, x))
   const pct = x => 1 + Math.max(-90, x) / 100
-  const atk = u.atk0 * pct(lead.atk) * pct(v.atk + support.atk) * pct(link.atk) * u.kiMul * (u.sa.mult + (u.sa.atk ?? 0) * stack) / 100
+  const atk = u.atk0 * pct(lead.atk) * pct(v.atk + support.atk) * pct(v.late_atk) * pct(link.atk) * u.kiMul * (u.sa.mult + (u.sa.atk ?? 0) * stack) / 100
   const crit = cap(v.crit + (link.crit ?? 0), 100) / 100
+  const def = u.def0 * pct(lead.def) * pct(v.def + support.def) * pct(link.def)
   return {
-    def: u.def0 * pct(lead.def) * pct(v.def + support.def) * pct(link.def) * (1 + (u.sa.def ?? 0) * stack / 100), atk: atk * (1 + crit * 0.9), peak: atk * (crit > 0.4 ? 1.9 : 1), dmg: atk * (1 + crit * 0.9) * (1 + v.extra / 100 * 0.7),
+    def: def * pct(v.late_def) * (1 + (u.sa.def ?? 0) * stack / 100), pre: def * pct(v.late_def - pre) * (1 + (u.sa.def ?? 0) * Math.max(0, stack - 1) / 100), raw: atk, atk: atk * (1 + crit * 0.875), peak: atk * (crit > 0.4 ? 1.875 : 1), dmg: atk * (1 + crit * 0.875) * (1 + v.extra / 100 * 0.7),
     dr: cap(v.dr + support.dr + (link.dr ?? 0), 90), dodge: cap(v.dodge + (link.dodge ?? 0), 100), crit: crit * 100, guard: v.guard, extra: v.extra, heal: v.heal, control: v.control, ki: v.ki + link.ki, team: { atk: v.team_atk, def: v.team_def, dr: v.team_dr },
   }
 }
 
 const ADV = { AGL: 'STR', STR: 'PHY', PHY: 'INT', INT: 'TEQ', TEQ: 'AGL' }
-// Dano recebido de um golpe do inimigo.
+// Multiplicador de tipo de um ataque. Quem ataca em desvantagem ainda bate em guarda (metade do dano).
+export function typeOf(from, to) {
+  const strong = ADV[from.ty] === to.ty, weak = ADV[to.ty] === from.ty, other = !!from.cl && !!to.cl && from.cl !== to.cl
+  return { mul: strong ? (other ? 1.5 : 1.25) : weak ? (other ? 1 : 0.9) : other ? 1.15 : 1, guard: weak }
+}
+// Dano recebido de um golpe do inimigo. O jogo varia cada golpe entre 1,00 e 1,03: conta o meio.
 export function taken(s, u, e, mult = 1) {
-  const guard = s.guard >= 60, weak = ADV[e.ty] === u.ty, strong = ADV[u.ty] === e.ty
-  const type = guard ? 0.8 : (weak ? 1.25 : strong ? 0.9 : 1) * (e.cl && e.cl !== u.cl ? 1.15 : 1)
-  return Math.max(0, e.atk * mult * type * (1 - s.dr / 100) - s.def) * (guard ? 0.5 : 1)
+  const guard = s.guard >= 60, type = typeOf(e, u)
+  return Math.max(0, e.atk * mult * (guard ? 0.8 : type.mul) * 1.015 * (1 - s.dr / 100) - s.def) * (guard || type.guard ? 0.5 : 1)
+}
+// Antes de a carta atacar, a defesa ainda não tem o que o ataque lhe dá.
+export const early = s => ({ ...s, def: s.pre ?? s.def })
+// Dano feito ao inimigo num turno: a defesa sai antes da redução de dano, e o crítico ignora a defesa e a guarda.
+export function given(s, u, e, dr = enemyDr(e)) {
+  const type = typeOf(u, e), crit = s.crit / 100
+  return ((1 - crit) * Math.max(0, s.raw * type.mul - e.def) * (type.guard ? 0.5 : 1) + crit * s.raw * 1.875) * (1 - dr / 100) * (1 + s.extra / 100 * 0.7)
 }
 
 export const MODES = {
@@ -187,7 +211,7 @@ export function sharedLinks(a, b, names) {
 }
 
 export function averages(u, mode, team, lead, link, support) {
-  const states = mode.t.map(t => { const s = at(u, t, team, lead, link, support); s.wall = s.def / Math.max(0.1, 1 - s.dr / 100) * (s.guard >= 60 ? 1.6 : 1); return s })
+  const states = mode.t.map(t => { const s = at(u, t, team, lead, link, support); s.wall = (s.def + s.pre) / 2 / Math.max(0.1, 1 - s.dr / 100) * (s.guard >= 60 ? 1.6 : 1); return s })
   return { states, score: states.reduce((a, s) => a + mode.s(s), 0) / states.length }
 }
 
@@ -204,7 +228,7 @@ export function build(units, modeKey, names, { enemy, need = [], star } = {}) {
   const strict = need.filter(r => r.n >= 6)
   for (const r of strict) pool = pool.filter(u => meets(u, r))
   if (pool.length < 6) return { error: `Só tens ${pool.length} carta${pool.length === 1 ? '' : 's'} que servem para esta opção. São precisas 6.` }
-  const type = u => enemy ? (ADV[u.ty] === enemy.ty ? 0.35 : ADV[enemy.ty] === u.ty ? -0.35 : 0) : 0
+  const type = u => enemy ? (ADV[u.ty] === enemy.ty ? 0.75 : ADV[enemy.ty] === u.ty ? -0.75 : 0) : 0
   const solo = new Map(pool.map(u => [u, averages(u, mode).score + type(u)]))
   // shortcut: só as 150 melhores para esta opção, mais as que cumprem o pedido; subir se faltarem cartas de nicho.
   if (pool.length > 150) { pool.sort((a, b) => solo.get(b) - solo.get(a)); pool = pool.filter((u, i) => i < 150 || u === star || (i < 400 && need.some(r => meets(u, r)))) }
@@ -269,7 +293,7 @@ function rotation({ team, lead, friend = team[0] }, mode, names, enemy, fixed) {
   const hp = all.reduce((a, u) => a + u.hp0 * (1 + lead(u).hp / 100), 0)
   const turnDmg = r => r.reduce((a, x) => a + Math.max(...x.s.map(s => s.peak)), 0) * 1.4
   const burst = Math.max(...rot.map(turnDmg)) * (1 - (enemy?.dr ?? 0) / 100)
-  return { leadOf: lead, pairs: used, linkFx: [best.a.k, best.b.k], rot, links, float, hp, burst, kills: enemy ? burst / enemy.hp : null, danger: enemy ? [...rot.flat(), ...float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) : [] }
+  return { leadOf: lead, pairs: used, linkFx: [best.a.k, best.b.k], rot, links, float, hp, burst, kills: enemy ? burst / enemy.hp : null, danger: enemy ? [...rot.flat(), ...float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(early(x.fifth), x.u, enemy, superMult(enemy)) })) : [] }
 }
 
 // Pedidos de uma missão ou fase, tirados do texto em inglês. O amigo nunca conta, tal como no jogo.
@@ -321,13 +345,14 @@ export function simulate(res, phases, limit = Math.max(30, phases.length * 3)) {
     const share = [0.5, 0.3, 0.2], sup = superMult(foe), supers = Math.min(hits - 1, foe.sup || 1)
     let hurt = 0
     now.forEach((s, i) => {
-      const miss = 1 - s.dodge / 100, normal = taken(s, line[i].u, foe)
-      const big = taken(s, line[i].u, foe, sup) * miss
+      const miss = 1 - s.dodge / 100, u = line[i].u, before = early(s), first = taken(before, u, foe, sup) * miss
+      // Metade dos golpes chega antes de a carta atacar e metade depois.
+      const normal = (taken(s, u, foe) + taken(before, u, foe)) / 2, big = (first + taken(s, u, foe, sup) * miss) / 2
       hurt += normal * (hits - supers) * share[i] * miss + big * (i === 0 ? 1 : (supers - 1) * share[i] / 0.5)
-      worst = Math.max(worst, big)
+      worst = Math.max(worst, first)
     })
     let dealt = 0
-    now.forEach((s, i) => { const u = line[i].u, adv = ADV[u.ty] === foe.ty ? 1.3 : ADV[foe.ty] === u.ty ? 0.9 : 1; dealt += Math.max(0, s.dmg * adv * (1 - foe.dr / 100) - foe.def) })
+    now.forEach((s, i) => { dealt += given(s, line[i].u, foe, foe.dr) })
     hp = Math.min(max, hp - hurt + max * Math.max(0, ...now.map(s => s.heal)) / 100 * 0.5)
     low = Math.min(low, hp)
     log.push({ t, phase: p + 1, foe: foe.n, line: line.map(x => x.u.id), hurt, dealt, hp: Math.max(0, hp) / max })
@@ -370,7 +395,7 @@ function pairUp(res, names, phases) {
     r.sim = simulate(r, phases)
     if (value(r) > value(top) + 1e-6) top = r
   }
-  if (top !== res && res.danger.length) { const enemy = phases.reduce((a, b) => b.atk > a.atk ? b : a); top.danger = [...top.rot.flat(), ...top.float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(x.fifth, x.u, enemy, superMult(enemy)) })) }
+  if (top !== res && res.danger.length) { const enemy = phases.reduce((a, b) => b.atk > a.atk ? b : a); top.danger = [...top.rot.flat(), ...top.float].map(x => ({ u: x.u, normal: taken(x.fifth, x.u, enemy), sup: taken(early(x.fifth), x.u, enemy, superMult(enemy)) })) }
   return { ...top, kills: res.kills }
 }
 
@@ -595,7 +620,7 @@ export function groups(units, names, { rounds = [], need = [], leader } = {}) {
   const foes = rounds.flatMap((r, i) => r.map(e => ({ e, w: i === rounds.length - 1 ? 2 : 1 }))), total = foes.reduce((a, f) => a + f.w, 0) || 1
   const pool = units.filter(u => need.every(r => r.n < 6 || meets(u, r)))
   if (new Set(pool.map(u => u.same)).size < 6) return { error: `Só tens ${pool.length} carta${pool.length === 1 ? '' : 's'} que podem entrar aqui. São precisas 6 personagens diferentes.` }
-  const type = u => foes.reduce((a, { e, w }) => a + w * ((ADV[u.ty] === e.ty ? 0.35 : ADV[e.ty] === u.ty ? -0.35 : 0) + (e.cl !== u.cl ? 0.1 : 0)), 0) / total
+  const type = u => foes.reduce((a, { e, w }) => a + w * ((ADV[u.ty] === e.ty ? 0.75 : ADV[e.ty] === u.ty ? -0.75 : 0) + (e.cl !== u.cl ? 0.1 : 0)), 0) / total
   const by = l => u => { const b = boost(l.leader, u); return { hp: b.hp, atk: b.atk, def: b.def } }, some = need.filter(r => r.n < 6)
   const solo = new Map(pool.map(u => [u, averages(u, MODES.bal, null, { hp: 0, atk: 0, def: 0 }).score + type(u)])), good = [...pool].sort((a, b) => solo.get(b) - solo.get(a)).slice(0, 90)
   const wanted = [...new Set(some.flatMap(r => [...pool].filter(u => meets(u, r)).sort((a, b) => solo.get(b) - solo.get(a)).slice(0, 5)))], field = [...new Set([...good, ...wanted, ...pool.filter(u => u.id === leader)])]

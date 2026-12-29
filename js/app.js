@@ -1,5 +1,6 @@
 import { pt } from './pt.js'
-import { readEnemies } from './inimigos.js'
+import { readEnemies, readText } from './inimigos.js'
+import { index, match, linksIn } from './captar.js'
 import { steps, sources, where, progress, before, advance, sequence, farm, stages } from './medalhas.js'
 import { mission } from './missoes.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
@@ -33,9 +34,9 @@ const useFoes = () => { for (const q of db.events.flatMap(a => a.quests)) if (q.
 
 async function load() {
   const json = n => fetch(`data/${n}.json`).then(r => r.ok ? r.json() : null).catch(() => null)
-  const [cards, nm, events, zb, missions, extra, meta, from, train, modes] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens', 'treino', 'modos'].map(json))
+  const [cards, nm, events, zb, missions, extra, meta, from, train, modes, tips] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens', 'treino', 'modos', 'guias'].map(json))
   if (!cards || !nm) { view.innerHTML = '<p class="empty">Não consegui carregar as cartas. Verifica a ligação à internet e abre a app outra vez.</p>'; return }
-  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {}, train: train ?? { g: {} }, modes: modes ?? { frontier: [] } })
+  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {}, train: train ?? { g: {} }, tips: tips ?? [], modes: modes ?? { frontier: [] } })
   names = { cats: new Map(nm.cats), catSet: new Set(nm.cats.map(c => c[1])) }
   db.links = nm.links; setLinks()
   byId = new Map(cards.map(c => [c.id, c]))
@@ -65,7 +66,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([7, own, foes, factor, (db.meta.at ?? '').slice(0, 10), linkLevel()], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([8, own, foes, factor, (db.meta.at ?? '').slice(0, 10), linkLevel()], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 // Missões que o utilizador já fez, por conta.
 const did = JSON.parse(localStorage.getItem('feitas') ?? '{}'), isDone = id => (did[current().id] ?? []).includes(id)
@@ -125,7 +126,7 @@ function cartas() {
   })
   $('#read').onclick = $('#read2').onclick = () => $('#shots').click()
   $('#shots').onchange = e => { if (e.target.files.length) readShots([...e.target.files]) }
-  $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(own)], { type: 'application/json' })); a.download = 'dokkan-box.json'; a.click(); URL.revokeObjectURL(a.href) }
+  $('#exp').onclick = () => { if (phone) return phone.guardar('dokkan-box.json', JSON.stringify(own)); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(own)], { type: 'application/json' })); a.download = 'dokkan-box.json'; a.click(); URL.revokeObjectURL(a.href) }
   $('#imp').onclick = () => $('#file').click()
   $('#file').onchange = async e => {
     try {
@@ -159,6 +160,66 @@ async function frames(file, see) {
 }
 
 // Reconhece as cartas nos prints e pede confirmação antes de mexer na box.
+// Quem partilha mais links com esta carta (ou com estes links), dentro da tua box.
+function partners(links, c) {
+  const list = db.cards.filter(x => own[x.id] && x !== c && (!c || x.same !== c.same)).map(x => ({ x, l: links.filter(i => x.links.includes(i)) })).filter(p => p.l.length > 1).sort((a, b) => b.l.length - a.l.length || ORDER[a.x.r] - ORDER[b.x.r]).slice(0, 6)
+  return list.length ? `<h3>Quem liga melhor na tua box</h3>${list.map(({ x, l }) => `<a class="box row" href="#/carta/${x.id}"><div style="flex:0 0 56px">${pic(x, art(x))}</div><div><b>${esc(x.name)}</b> <span class="dim">${l.length} links</span><div class="dim">${l.map(i => esc(names.links.get(i)?.[0])).join(' · ')}</div></div></a>`).join('')}` : ''
+}
+
+// ---- captar o ecrã: links de uma carta ou a box. Na app Android tira o print sozinho; no site escolhe-se um print. ----
+const phone = window.Telemovel
+let boxShots = [], cardIndex, stageIndex
+function captar() {
+  const on = phone?.estado() === 'ligado'
+  view.innerHTML = `<p>${phone ? 'Põe o jogo no ecrã que queres ler, abre a bola e carrega em "Captar".' : 'Escolhe um print do jogo.'} Leio três coisas: <b>os links de uma carta</b> (com o nome dela à vista), <b>um evento</b> (abre a melhor equipa) e <b>a tua box</b> (ecrã Character Growth, separador Training).</p>
+    ${phone ? `<div class="bar"><button id="sw" role="switch" aria-checked="${on}">Captura: ${on ? 'ligada ✓' : 'desligada'}</button><button class="main" id="cap" ${on ? '' : 'disabled'}>📷 Captar</button></div>` : '<div class="bar"><button class="main" id="cap">📷 Escolher print</button><input id="file" type="file" accept="image/*" multiple hidden></div>'}<div id="out" role="status"></div><p class="dim">As imagens são lidas no telemóvel e não são enviadas para lado nenhum.</p>${phone ? '<p class="dim">No Android 14 ou mais recente, escolhe "Uma única app" e depois o Dokkan: assim só o jogo é lido. Atalho: com a captura ligada, mantém o dedo na bola para captar logo.</p><p><button id="shut">Fechar a bola</button></p>' : ''}`
+  if (phone) { $('#sw').onclick = () => on ? phone.desligar() : phone.ligar(); $('#cap').onclick = () => { $('#out').innerHTML = '<p class="empty">A captar…</p>'; phone.captar() }; $('#shut').onclick = () => phone.fechar() }
+  else { $('#cap').onclick = () => $('#file').click(); $('#file').onchange = e => look([...e.target.files]) }
+  if (boxShots.length) showShots()
+}
+// Chamadas pela app Android: a imagem captada (ou null, com o motivo) e a mudança de estado da captura.
+window.telemovelImagem = async (data, why) => { if (!$('#cap')) { location.hash = '#/captar'; await new Promise(r => setTimeout(r, 100)) } if (!data) { const o = $('#out'); if (o) o.innerHTML = `<p class="empty">${esc(why)}</p>`; return } look([new File([await (await fetch(data)).blob()], 'ecrã', { type: 'image/jpeg' })]) }
+window.telemovelEstado = () => { if (/^#\/captar/.test(location.hash)) captar() }
+function showShots() {
+  $('#out').innerHTML = `<div class="box"><b>${boxShots.length} ${boxShots.length === 1 ? 'ecrã' : 'ecrãs'} da box</b><p class="dim">Desliza a lista no jogo e capta outra vez até ao fim. Depois atualiza.</p><div class="bar"><button class="main" id="update">Atualizar a minha box</button><button id="clear">Limpar</button></div></div>`
+  $('#update').onclick = () => { const f = boxShots; boxShots = []; readShots(f) }
+  $('#clear').onclick = () => { boxShots = []; captar() }
+}
+async function look(files) {
+  if (!files.length) return
+  if (!$('#cap')) captar()
+  const out = $('#out'), say = t => { out.innerHTML = `<p class="empty">${esc(t)}</p>` }, rest = []
+  say('A ler o ecrã…')
+  try {
+    const data = await (await fetch('data/retratos.json')).json(), px = Uint8Array.from(atob(data.px), c => c.charCodeAt(0)), count = data.ids.length
+    for (const f of files) {
+      const im = await pixels(f), y0 = findRows(im, px, count)
+      let good = 0
+      for (let k = 0; k < 10; k++) if (sure(readCell(im, px, count, y0, Math.floor(k / 5), k % 5))) good++
+      good >= 5 ? boxShots.push(f) : rest.push(f)
+    }
+    if (!rest.length) { if (out.isConnected) showShots(); return }
+    // Quatro linhas por zona: o título e o nome aparecem em linhas separadas.
+    cardIndex ??= index(db.cards.map(c => ({ kind: 'carta', id: c.id, text: `${c.title} ${c.name}` })))
+    const text = (await readText(rest, say, true)).join('\n').replace(/\bLv\W*\d+(?:\s*\/\s*\d+)?/gi, ''), found = match(cardIndex, text, { min: 0.72, most: 3 }).map(h => byId.get(h.id)), links = linksIn(db.links, text)
+    stageIndex ??= index(db.events.flatMap(a => [{ kind: 'evento', id: a.id, text: a.name }, ...a.quests.map(q => ({ kind: 'fase', id: q.id, text: q.name }))]))
+    const hits = found.length ? [] : match(stageIndex, text, { min: 0.88 }).flatMap(h => [h, ...h.same]), areas = hits.filter(h => h.kind === 'evento').map(h => h.id), named = new Set(hits.filter(h => h.kind === 'fase').map(h => h.id))
+    // Com o evento e a fase à vista, só essa fase; só com o evento, todas as fases dele.
+    const near = db.events.map(a => ({ a, q: a.quests.filter(q => named.has(q.id) && (!areas.length || areas.includes(a.id))) })), stagesSeen = near.some(x => x.q.length) ? near.filter(x => x.q.length) : near.filter(x => areas.includes(x.a.id)).map(x => ({ a: x.a, q: x.a.quests }))
+    if (!out.isConnected) return
+    const table = l => `<table>${l.map(i => names.links.get(i)).filter(Boolean).map(x => `<tr><td>${esc(x[0])}</td><td>${esc(linkText(x[1]))}</td></tr>`).join('')}</table>`, level = `<h3>Links (nível ${linkLevel()})</h3>`
+    out.innerHTML = found.length ? found.map(c => `<a class="box row" href="#/carta/${c.id}"><div style="flex:0 0 64px">${pic(c)}</div><div><b>${esc(c.name)}</b><div class="dim">${esc(c.title)}</div><div class="dim">${own[c.id] ? '✓ Tens esta carta' : 'Não tens esta carta'}</div></div></a>${level}${table(c.links)}${partners(c.links, c)}`).join('')
+      : stagesSeen.length ? stagesSeen.slice(0, 4).map(({ a, q }) => `<h3>${esc(a.name)}</h3>${q.slice(0, 40).map(q => `<a class="box" href="#/equipa/fase/${q.id}"><b>${esc(q.name)}</b> <span class="dim">${esc(q.diff)}</span></a>`).join('')}`).join('')
+      : links.length ? `<p>Não reconheci o nome da carta, mas li estes links:</p>${level}${table(links)}${partners(links)}` : '<p class="empty">Não encontrei uma carta, um evento nem a box neste ecrã. Confirma que o nome está bem visível.</p>'
+    if (boxShots.length) out.insertAdjacentHTML('beforeend', `<p class="dim">${boxShots.length} ecrãs da box continuam guardados: capta outro ou abre de novo esta página para atualizar.</p>`)
+  } catch (e) { console.error(e); if (out.isConnected) say('Não consegui ler o ecrã. Na primeira vez é precisa internet. Tenta outra vez.') }
+}
+async function pixels(f) {
+  const b = await createImageBitmap(f), cv = document.createElement('canvas')
+  cv.width = WIDTH; cv.height = Math.round(b.height * WIDTH / b.width)
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0, cv.width, cv.height)
+  return g.getImageData(0, 0, cv.width, cv.height)
+}
 async function readShots(files) {
   $('#mid').innerHTML = $('#tools').innerHTML = ''
   const pause = () => new Promise(r => setTimeout(r)), found = new Map(), odd = []
@@ -199,12 +260,7 @@ async function readShots(files) {
       continue
     }
     let im
-    try {
-      const b = await createImageBitmap(f), cv = document.createElement('canvas')
-      cv.width = WIDTH; cv.height = Math.round(b.height * WIDTH / b.width)
-      const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0, cv.width, cv.height)
-      im = g.getImageData(0, 0, cv.width, cv.height)
-    } catch { odd.push(`${f.name}: não consegui abrir a imagem`); continue }
+    try { im = await pixels(f) } catch { odd.push(`${f.name}: não consegui abrir a imagem`); continue }
     step.textContent = `A ler o print ${n + 1} de ${files.length}…`; await pause()
     const y0 = findRows(im, px, count)
     let good = 0
@@ -293,7 +349,7 @@ function carta(id) {
     <h3>Passiva: ${esc(f.pn)}</h3><div class="pre">${text(f.pd)}</div>${f.active ? `<h3>Active Skill</h3><div class="pre">${text(f.active)}</div>` : ''}
     <details class="box"><summary><b>Ver mais</b> <span class="dim">potencial, links e categorias</span></summary>${Object.entries(c.other ?? {}).map(([k, v]) => `<details><summary>${esc(k)}</summary><div class="pre">${text(v)}</div></details>`).join('')}
     ${['UR', 'LR'].includes(c.r) ? potencial(c, form) : ''}
-    <h3>Links</h3><div class="chips">${c.links.map(i => `<span>${esc(names.links.get(i)?.[0])}</span>`).join('')}</div><table><tr><th>Link</th><th>Nível 1</th><th>Nível 10</th></tr>${c.links.map(i => names.links.get(i)).filter(Boolean).map(l => `<tr><td>${esc(l[0])}</td><td>${esc(linkText(l[2]))}</td><td>${esc(linkText(l[3]))}</td></tr>`).join('')}</table>
+    <h3>Links</h3><div class="chips">${c.links.map(i => `<span>${esc(names.links.get(i)?.[0])}</span>`).join('')}</div><table><tr><th>Link</th><th>Nível 1</th><th>Nível 10</th></tr>${c.links.map(i => names.links.get(i)).filter(Boolean).map(l => `<tr><td>${esc(l[0])}</td><td>${esc(linkText(l[2]))}</td><td>${esc(linkText(l[3]))}</td></tr>`).join('')}</table>${partners(c.links, c)}
     <h3>Categorias</h3><div class="chips">${c.cats.map(i => `<span>${esc(names.cats.get(i))}</span>`).join('')}</div></details>
     <p><button id="lang">${english ? 'Ver em português' : 'Ver texto original (inglês)'}</button></p><p class="dim"><a style="color:inherit" href="https://dokkan.fyi/characters/${c.id}">Ver no DOKKAN.FYI</a></p>`
     $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
@@ -418,7 +474,7 @@ function inicio() {
     ${seq.length ? sect('seq', '📋 A minha sequência', `${seq.length} cartas por evoluir`, `<div class="grid box5">${seq.slice(0, 5).map((x, i) => card(x.c, `${i + 1}.º`, art(x.c))).join('')}</div><p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver os passos e os eventos ›</a></p>`) : ''}`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
-const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['summons', '🌟 Summons ativos', 'As cartas de cada um e se compensa para a tua box'], ['novidades', '📰 Novidades', 'Cartas novas e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
+const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['clash', '🏟️ Ultimate Clash', 'Equipas para todos os inimigos, sem repetir cartas'], ['frontier', '🗺️ Dokkan Frontier', 'Dois grupos de 3 para cada nó'], ['dicas', '💡 Dicas dos eventos', 'Condições escondidas e truques para passar'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['summons', '🌟 Summons ativos', 'As cartas de cada um e se compensa para a tua box'], ['captar', '📷 Captar ecrã', 'Ler os links de uma carta, um evento ou a tua box'], ['novidades', '📰 Novidades', 'Cartas novas e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
 function mais() { view.innerHTML = MORE }
 
 function plano() {
@@ -607,7 +663,7 @@ function context(kind, id) {
   // Equipa à volta de uma carta: com todas as do jogo (carta) ou só com a box (minhas).
   if (kind === 'carta' || kind === 'minhas') { const c = byId.get(+id); return c && { title: 'Melhor equipa', phases: [], rules: [], star: c, whole: kind === 'carta' } }
   if (kind === 'livre') return { title: 'Equipa livre', phases: [], rules: [] }
-  if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length, stageId: q.stage, key: `fase/${id}` } }
+  if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length, stageId: q.stage, key: `fase/${id}`, tips: tipsFor(db.events.find(a => a.quests.includes(q)).id, q.id) } }
   if (kind === 'zn') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: [z.enemy].filter(Boolean), rules: [], good: z.good, key: `zn/${id}` } }
   if (kind === 'z') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: zEnemy(z), rules: [], good: z.good, key: `z/${id}` } }
   const m = db.missions.flatMap(g => g.list).find(x => x.id == id)
@@ -616,7 +672,7 @@ function context(kind, id) {
   const zb = /Extreme Z-Battle/.test(text) && db.zb.find(z => said.includes((z.nick ?? '').toLowerCase())), areas = db.events.filter(a => said.includes(a.name.toLowerCase()))
   const quests = areas.flatMap(a => a.quests.map(q => ({ a, q }))), one = db.events.flatMap(a => a.quests.map(q => ({ a, q }))).find(x => said.includes(x.q.name.toLowerCase()))
   const hit = zb ? null : (n && quests.find(x => x.q.id % 1000 === n)) || one || quests.at(-1), phases = zb ? zEnemy(zb) : hit?.q.enemies ?? []
-  return { title: 'Missão', mission: m, phases, rules: [...(hit?.q.req.map(r => r[0]) ?? []), text], stage: zb ? `Extreme Z-Battle: ${zb.name}` : hit && `${hit.a.name}: ${hit.q.name}`, noData: !phases.length, stageId: hit?.q.stage, diff: hit?.q.diff, key: zb ? `z/${zb.id}` : hit && `fase/${hit.q.id}`, noTeam: !/\b(?:Clear|Win|Defeat|Deal|Complete the|KO)\b/i.test(text) || /^Complete all/i.test(text) }
+  return { title: 'Missão', mission: m, tips: tipsFor(hit?.a.id, hit?.q.id, m.id), phases, rules: [...(hit?.q.req.map(r => r[0]) ?? []), text], stage: zb ? `Extreme Z-Battle: ${zb.name}` : hit && `${hit.a.name}: ${hit.q.name}`, noData: !phases.length, stageId: hit?.q.stage, diff: hit?.q.diff, key: zb ? `z/${zb.id}` : hit && `fase/${hit.q.id}`, noTeam: !/\b(?:Clear|Win|Defeat|Deal|Complete the|KO)\b/i.test(text) || /^Complete all/i.test(text) }
 }
 
 const VERDICT = { passa: '✓ Passa', arriscado: '! Arriscado', falha: '✕ Não passa' }
@@ -658,7 +714,7 @@ async function equipa(kind, id, cardId, step) {
   const boss = [...x.phases].sort((a, b) => b.hp - a.hp)[0]
   view.innerHTML = `${x.star ? `<div class="box row"><div style="flex:0 0 64px">${pic(x.star)}</div><div><b>${esc(x.star.name)}</b><div class="dim">${esc(x.star.title)}</div></div></div><div class="seg" role="group" aria-label="Cartas a usar"><button data-kind="carta" aria-pressed="${x.whole}">Todas as cartas do jogo</button><button data-kind="minhas" aria-pressed="${!x.whole}">Só a minha box</button></div>${x.whole || own[id] ? '' : '<p class="dim">Não tens esta carta. Mostro como ficaria se a tivesses completa.</p>'}` : ''}${x.mission ? `<div class="box"><b>${esc(mt(x.mission.d || x.mission.n))}</b>${x.stage ? `<div class="dim">${esc(x.stage)}</div>` : ''}<button data-did="${x.mission.id}" aria-pressed="${isDone(x.mission.id)}" style="margin-top:8px">${isDone(x.mission.id) ? '✓ Feita (tocar para anular)' : 'Já fiz esta missão'}</button></div>` : ''}
   ${x.phases.length ? sect('inimigos', '👊 Inimigos', `${x.phases.length} fase${x.phases.length > 1 ? 's' : ''} de combate`, `<table><tr><th>Inimigo</th><th>HP</th><th>ATK</th><th>DEF</th><th>Red.</th></tr>${x.phases.slice(0, 8).map(e => `<tr><td><span style="color:var(--${e.ty})">●</span> ${esc(e.n)}</td><td>${num(e.hp)}</td><td>${num(e.atk)}</td><td>${num(e.def)}</td><td>${enemyDr(e)}%</td></tr>`).join('')}</table>${x.phases.length > 8 ? `<p class="dim">e mais ${x.phases.length - 8} fases</p>` : ''}`) : ''}
-  ${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(mt(r))}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.stageId && (x.noData || foes[x.stageId]) ? foeBox(x) : ''}<div id="res"><p class="empty">${x.star ? 'A montar as equipas…' : 'A testar equipas contra o evento…'}</p></div>`
+  ${tipBox(x.tips ?? [])}${need.length ? `<div class="box"><b>Obrigatório</b>${[...new Set(need.map(r => r.text))].map(r => `<div class="dim">${esc(mt(r))}</div>`).join('')}</div>` : ''}${out.size ? `<p class="dim">${out.size} cartas proibidas nesta fase, já excluídas.</p>` : ''}${x.stageId && (x.noData || foes[x.stageId]) ? foeBox(x) : ''}<div id="res"><p class="empty">${x.star ? 'A montar as equipas…' : 'A testar equipas contra o evento…'}</p></div>`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { const on = !isDone(x.mission.id); setDone(x.mission.id, on); b.textContent = on ? '✓ Feita (tocar para anular)' : 'Já fiz esta missão'; b.setAttribute('aria-pressed', on) })
   view.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => location.replace(`#/equipa/${b.dataset.kind}/${id}`))
   if ($('#foe')) {
@@ -765,6 +821,20 @@ function groupTitle(g) {
   return g.campaign ?? Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] ?? mt(g.list[0].d || g.list[0].n)
 }
 
+// ---- dicas dos guias. Linha: [evento, fase ou null, missões, dica, fonte, confirmada] ----
+const tip = ([, , , t, src, sure]) => `<p>💡 ${esc(t)} <a class="dim" href="${esc(src)}" target="_blank" rel="noopener">${sure ? 'Confirmado' : 'Fonte'}: ${esc(new URL(src).host)}</a></p>`
+const tipBox = (l, title = '💡 Dicas para passar') => l.length ? sect('dicas', title, `${l.length}`, l.map(tip).join('') + '<p class="dim">Vêm de guias da versão japonesa e não foram testadas por mim.</p>', true) : ''
+const tipsFor = (event, quest, mission) => db.tips.filter(([e, q, m]) => mission && m.includes(mission) || e === event && (q === quest || q === null) && (!m.length || !mission))
+function dicas() {
+  view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar evento ou dica" aria-label="Procurar dica"></div><div id="list"></div>`
+  const draw = q => {
+    const l = db.events.map(a => ({ a, t: db.tips.filter(t => t[0] === a.id && (!q || `${a.name} ${t[3]}`.toLowerCase().includes(q))) })).filter(x => x.t.length)
+    $('#list').innerHTML = l.map(({ a, t }) => `<details class="box" ${q && l.length < 6 ? 'open' : ''}><summary>${banner(a.img)}<b>${esc(a.name)}</b> <span class="dim">${t.length} ${t.length === 1 ? 'dica' : 'dicas'}</span></summary>${[...new Set(t.map(x => x[1]))].map(id => { const q = a.quests.find(x => x.id === id); return `${q ? `<h3><a href="#/equipa/fase/${id}">${esc(q.name)}</a></h3>` : ''}${t.filter(x => x[1] === id).map(tip).join('')}` }).join('')}</details>`).join('') || '<p class="empty">Nenhuma dica com esse nome.</p>'
+  }
+  $('#q').oninput = e => draw(e.target.value.trim().toLowerCase())
+  draw('')
+}
+
 function missoes() {
   view.innerHTML = `<div class="bar"><input id="q" type="search" placeholder="Procurar missão" aria-label="Procurar missão"></div><div id="list"></div>`
   const draw = q => {
@@ -812,8 +882,8 @@ function contas() {
 
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
 // Botão da barra de baixo a que cada ecrã pertence.
-const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio', novidades: 'mais' }
-const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], summons: ['Summons ativos', summons], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano', clash: 'inicio', frontier: 'inicio', novidades: 'mais', captar: 'mais', dicas: 'mais' }
+const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], clash: ['Ultimate Clash', clash], frontier: ['Dokkan Frontier', frontier], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], summons: ['Summons ativos', summons], novidades: ['Novidades', novidades], captar: ['Captar ecrã', captar], dicas: ['Dicas dos eventos', dicas], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'inicio', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.inicio
@@ -825,6 +895,7 @@ function route() {
   scrollTo(0, 0); fn(...args)
 }
 $('#back').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/inicio' }
+if (phone) { const a = Object.assign(document.createElement('a'), { href: '#/captar', id: 'shot', textContent: '📷' }); a.setAttribute('aria-label', 'Captar ecrã'); $('#count').before(a) }
 addEventListener('hashchange', route)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js')
 load()

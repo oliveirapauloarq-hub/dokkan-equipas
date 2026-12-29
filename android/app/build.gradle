@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'pt.dokkan.equipas'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'pt.dokkan.equipas'
+        minSdk 29
+        targetSdk 35
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
+        versionName "1.${versionCode}"
+    }
+    // A chave não está no repositório: fica num rascunho de release, que só o dono vê.
+    signingConfigs { fixa { storeFile file('chave.jks'); storePassword 'android'; keyAlias 'dokkan'; keyPassword 'android' } }
+    buildTypes { release { signingConfig file('chave.jks').exists() ? signingConfigs.fixa : signingConfigs.debug } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

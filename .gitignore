@@ -1,3 +1,6 @@
 data/*.tmp.json
 .claude/
 minha-box*.json
+android/**/build/
+android/.gradle/
+*.jks

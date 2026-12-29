@@ -1,0 +1,4 @@
+<resources>
+    <color name="fundo">#07102E</color>
+    <style name="Painel" parent="@android:style/Theme.Translucent.NoTitleBar" />
+</resources>

@@ -55,17 +55,36 @@ async function prepare(file) {
   return cv
 }
 
-export async function readEnemies(files, say) {
+// Só o texto branco, a preto sobre branco: é assim que o jogo escreve quase tudo.
+async function white(file) {
+  const b = await createImageBitmap(file), cv = document.createElement('canvas'); cv.width = b.width; cv.height = b.height
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0)
+  const im = g.getImageData(0, 0, cv.width, cv.height), d = im.data
+  for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = (150 - Math.min(d[i], d[i + 1], d[i + 2])) * 3 + 128
+  g.putImageData(im, 0, 0)
+  return cv
+}
+
+// Texto de cada print. screen: um ecrã inteiro do jogo, lido também só pelo texto branco.
+export async function readText(files, say, screen) {
   await library()
-  const w = await window.Tesseract.createWorker('eng')
-  const all = [], key = e => [e.hp, e.atk, e.def].join()
+  const w = await window.Tesseract.createWorker('eng'), out = []
   try {
-    await w.setParameters({ tessedit_pageseg_mode: '6' })
+    await w.setParameters({ tessedit_pageseg_mode: screen ? '3' : '6' })
     for (const [n, f] of files.entries()) {
       say(`A ler o print ${n + 1} de ${files.length}…`)
-      const { data } = await w.recognize(await prepare(f)), had = new Set(all.map(key))
-      all.push(...parseEnemies(data.text).filter(e => !had.has(key(e)))) // prints seguidos podem repetir o mesmo inimigo
+      const text = (await w.recognize(await prepare(f))).data.text
+      out.push(screen ? `${(await w.recognize(await white(f))).data.text}\n${text}` : text)
     }
   } finally { await w.terminate() }
+  return out
+}
+
+export async function readEnemies(files, say) {
+  const all = [], key = e => [e.hp, e.atk, e.def].join()
+  for (const text of await readText(files, say)) {
+    const had = new Set(all.map(key))
+    all.push(...parseEnemies(text).filter(e => !had.has(key(e)))) // prints seguidos podem repetir o mesmo inimigo
+  }
   return all
 }

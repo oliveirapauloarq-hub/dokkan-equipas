@@ -71,3 +71,5 @@ nav a[aria-current]{color:var(--accent)}nav a[aria-current] b{background:linear-
 summary:has(.banner){list-style:none}summary:has(.banner)::-webkit-details-marker{display:none}
 @media(max-width:350px){.go{font-size:18px}.go small{font-size:10px}.side{flex-basis:72px;font-size:11px}#back{width:64px}#mid>button,#mid>select{padding:6px;font-size:13px}.tabs>*{font-size:12px}nav a{font-size:9.5px}}
 .pull{text-align:center;font-size:12px;min-width:0}.pull.off .face{filter:grayscale(1)}
+
+#shot{font-size:22px;text-decoration:none;padding:4px 6px}

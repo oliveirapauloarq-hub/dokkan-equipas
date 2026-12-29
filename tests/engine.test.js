@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, unit, build, simulate, forms, potential, linkFx, clashTeam } from '../js/engine.js'
+import { parseLeader, boost, parsePassive, requirements, banned, superMult, taken, given, at, unit, build, simulate, forms, potential, linkFx, clashTeam } from '../js/engine.js'
+import { index, match, linksIn } from '../js/captar.js'
+import { mission, leftover } from '../js/missoes.js'
 import { parseCard } from '../scripts/fyi.mjs'
 
 const read = n => JSON.parse(fs.readFileSync(new URL(`../data/${n}.json`, import.meta.url), 'utf8'))
@@ -30,7 +32,19 @@ test('regras da fase', () => {
 })
 test('super do inimigo: 1,4 M com multiplicador 150 dá 3,5 M', () => {
   assert.equal(1400000 * superMult({ sa: 150 }), 3500000)
-  assert.equal(Math.round(taken({ dr: 50, def: 1000000, guard: 0 }, { ty: 'STR', cl: 'Super' }, { atk: 1400000, ty: 'STR', cl: 'Super' }, 2.5)), 750000)
+  assert.equal(Math.round(taken({ dr: 50, def: 1000000, guard: 0 }, { ty: 'STR', cl: 'Super' }, { atk: 1400000, ty: 'STR', cl: 'Super' }, 2.5)), 776250) // golpe médio: +1,5%
+  // Em desvantagem, o golpe do inimigo bate em guarda.
+  assert.equal(Math.round(taken({ dr: 0, def: 0, guard: 0 }, { ty: 'AGL', cl: 'Super' }, { atk: 1000000, ty: 'STR', cl: 'Extreme' })), 507500)
+})
+test('dano feito: a defesa sai antes da redução de dano, e o crítico ignora-a', () => {
+  const u = { ty: 'STR', cl: 'Super' }, e = { ty: 'STR', cl: 'Super', def: 2e6 }
+  assert.equal(Math.round(given({ raw: 5e6, crit: 0, extra: 0 }, u, e, 60)), 1200000)
+  assert.equal(Math.round(given({ raw: 5e6, crit: 100, extra: 0 }, u, e, 60)), 3750000)
+})
+test('ataque e defesa iguais aos da calculadora do dokkan.fyi (Boujack, 2 aliados, líderes 440%, links 40%)', () => {
+  const u = unit(read('cards').find(c => c.id === 1035001), { form: 'base', dupes: 4 }, names), ally = { catNames: ['Space-Traveling Warriors'] }
+  const s = at(u, 1, [u, ally, ally], { atk: 440, def: 440 }, { atk: 40, def: 40, ki: 0 })
+  assert.ok(Math.abs(s.raw / 5494796 - 1) < 1e-4 && Math.abs(s.def / 792891 - 1) < 1e-4, `${s.raw} ${s.def}`)
 })
 test('página de carta com Super EZA', () => {
   const c = parseCard('# [T\u00edtulo] Nome\n\n## Passive Skill\n\n**P**\n\n- ATK 10%\n\n## Super Extreme Z-Awakening\n\n### Passive Skill\n\n**P**\n\n- ATK 90%\n')
@@ -250,4 +264,17 @@ test('links a nível 10 nunca dão uma equipa pior do que a nível 1', () => {
     const a = clashTeam(units, names, foe).sim, b = clashTeam(units, top, foe).sim
     assert.ok(b.rank >= a.rank - 0.02, `${atk}: ${a.rank} → ${b.rank}`)
   }
+})
+test('captura: reconhece a carta e os links pelo texto lido', () => {
+  const cards = read('cards'), idx = index(cards.map(c => ({ kind: 'carta', id: c.id, text: `${c.title} ${c.name}` })))
+  assert.equal(match(idx, 'Link Skill\nIntergalactic World Tournament Takeover\nBoujack\nHP 12345')[0].id, 1035001)
+  assert.deepEqual(match(idx, 'Definições\nVolume\nSair'), [])
+  assert.deepEqual(linksIn(nm.links, 'Link Skill\nSuper Saiyan Kamehameha\nFierce Battle').map(i => names.links.get(i)[0]).sort(), ['Fierce Battle', 'Kamehameha', 'Super Saiyan'])
+})
+test('dicas: cada uma aponta para um texto e uma fonte', () => {
+  for (const [event, , missions, text, src] of read('guias')) assert.ok(event && Array.isArray(missions) && text && src.startsWith('https://'))
+})
+test('missões e regras saem em português', () => {
+  const all = [...read('missions').flatMap(g => g.list.map(m => m.d || m.n)), ...read('events').flatMap(a => a.quests.flatMap(q => q.req.map(r => r[0])))]
+  assert.ok(all.filter(t => leftover(mission(t))).length < all.length * 0.03)
 })

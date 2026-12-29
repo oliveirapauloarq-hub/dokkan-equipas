@@ -1,0 +1,156 @@
+package pt.dokkan.equipas;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/** A página da app, em ecrã inteiro ou ao lado do jogo quando se abre pela bola. */
+public class Painel extends Activity {
+    static final String SITE = "https://oliveirapauloarq-hub.github.io/dokkan-equipas/";
+    private static final int FICHEIRO = 1, GUARDAR = 2, CAPTAR = 3;
+    static Painel aberto;
+
+    private FrameLayout moldura;
+    private WebView web;
+    private ValueCallback<Uri[]> escolha;
+    private String texto;
+    private boolean pedido, carregada;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        aberto = this;
+        moldura = new FrameLayout(this);
+        web = new WebView(this);
+        web.setBackgroundColor(getColor(R.color.fundo));
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.addJavascriptInterface(new Ponte(), "Telemovel");
+        web.setWebViewClient(new WebViewClient() {
+            // Aqui dentro só abre a própria app; o resto vai para o navegador.
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                if (r.getUrl().toString().startsWith(SITE)) return false;
+                try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception e) { /* sem navegador */ }
+                return true;
+            }
+            @Override public void onPageFinished(WebView v, String url) { carregada = true; entregar(); }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (escolha != null) escolha.onReceiveValue(null);
+                escolha = cb;
+                List<String> tipos = new ArrayList<>();
+                for (String t : p.getAcceptTypes()) if (t.contains("/")) tipos.add(t);
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tipos.size() == 1 ? tipos.get(0) : "*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                if (tipos.size() > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, tipos.toArray(new String[0]));
+                startActivityForResult(i, FICHEIRO);
+                return true;
+            }
+        });
+        moldura.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        // As barras do sistema e o teclado não tapam a página.
+        moldura.setOnApplyWindowInsetsListener((v, in) -> {
+            if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout()); v.setPadding(s.left, s.top, s.right, s.bottom); }
+            else v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            return in;
+        });
+        moldura.setOnClickListener(v -> moveTaskToBack(true));
+        setContentView(moldura);
+        lado(getIntent());
+        web.loadUrl(SITE);
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 0);
+    }
+
+    /** Pela bola, deixa ver o jogo à esquerda; tocar aí fecha o painel. */
+    private void lado(Intent i) {
+        boolean s = i != null && i.getBooleanExtra("lado", false);
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) web.getLayoutParams();
+        p.leftMargin = s ? getResources().getDisplayMetrics().widthPixels / 8 : 0;
+        web.setLayoutParams(p);
+        moldura.setBackgroundColor(s ? 0x66000000 : getColor(R.color.fundo));
+    }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); lado(i); }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (Settings.canDrawOverlays(this)) { if (Bola.viva == null) startForegroundService(new Intent(this, Bola.class)); }
+        else if (!pedido) {
+            pedido = true;
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Bola de cristal")
+                .setMessage("Para a bola aparecer por cima do jogo, autoriza \"Sobrepor a outras apps\" no ecrã seguinte.")
+                .setPositiveButton("Autorizar", (d, w) -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))))
+                .setNegativeButton("Agora não", null).show();
+        }
+        entregar();
+    }
+
+    @Override protected void onDestroy() { if (aberto == this) aberto = null; web.destroy(); super.onDestroy(); }
+
+    @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
+
+    @Override protected void onActivityResult(int que, int res, Intent d) {
+        super.onActivityResult(que, res, d);
+        if (que == FICHEIRO && escolha != null) {
+            Uri[] u = null;
+            if (res == RESULT_OK && d != null) {
+                if (d.getClipData() != null) { u = new Uri[d.getClipData().getItemCount()]; for (int i = 0; i < u.length; i++) u[i] = d.getClipData().getItemAt(i).getUri(); }
+                else if (d.getData() != null) u = new Uri[] { d.getData() };
+            }
+            escolha.onReceiveValue(u); escolha = null;
+        } else if (que == GUARDAR && res == RESULT_OK && d != null && d.getData() != null) {
+            try (OutputStream o = getContentResolver().openOutputStream(d.getData())) { o.write(texto.getBytes(StandardCharsets.UTF_8)); aviso("Cópia guardada."); }
+            catch (Exception e) { aviso("Não consegui guardar a cópia."); }
+        } else if (que == CAPTAR && res == RESULT_OK && d != null) {
+            startForegroundService(new Intent(this, Bola.class).putExtra("res", res).putExtra("dados", d));
+        }
+    }
+
+    private void aviso(String t) { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show(); }
+
+    void js(String s) { web.evaluateJavascript(s, null); }
+
+    /** Entrega à página a imagem captada, esperando que ela acabe de carregar. */
+    void entregar() {
+        String p = Bola.pronta;
+        if (p == null || !carregada) return;
+        Bola.pronta = null;
+        js("(function f(n){if(window.telemovelImagem&&document.body.dataset.page)telemovelImagem(" + p + ");else if(n)setTimeout(function(){f(n-1)},300)})(100)");
+    }
+
+    /** O que a página pode pedir ao telemóvel. */
+    private class Ponte {
+        @JavascriptInterface public String estado() { Bola b = Bola.viva; return b != null && b.ligada() ? "ligado" : "desligado"; }
+        @JavascriptInterface public void ligar() {
+            runOnUiThread(() -> {
+                if (Bola.viva == null) { pedido = false; onResume(); return; }
+                // No Android 14 ou mais recente, o próprio sistema pergunta se é uma só app (o jogo) ou o ecrã todo.
+                startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), CAPTAR);
+            });
+        }
+        @JavascriptInterface public void desligar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.desligar(); }); }
+        @JavascriptInterface public void captar() { runOnUiThread(() -> { if (Bola.viva != null) { moveTaskToBack(true); Bola.viva.captar(); } }); }
+        @JavascriptInterface public void fechar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.stopSelf(); aviso("Bola fechada. Volta quando abrires a app outra vez."); }); }
+        @JavascriptInterface public void guardar(String nome, String t) {
+            runOnUiThread(() -> { texto = t; startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, nome), GUARDAR); });
+        }
+    }
+}
