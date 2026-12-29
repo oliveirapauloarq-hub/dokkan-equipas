@@ -56,6 +56,7 @@ public class Bola extends Service {
         super.onCreate();
         viva = this;
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("bola", "Bola de cristal", NotificationManager.IMPORTANCE_LOW));
+        frente(false); // antes de tudo: o Android fecha a app se isto tardar
         janelas = getSystemService(WindowManager.class);
         mostrar();
     }

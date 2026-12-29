@@ -29,6 +29,7 @@ const R = [
   [/^Perform (\d+) steps? of (Super )?Extreme Z-Awakening on /, (_, n, s) => `Fazer ${many(n, 'passo', 'passos')} de ${s ? 'Super EZA' : 'EZA'} em `], [/^Level up the Super Attack of (.+?) to/, 'Subir o super ataque de $1 até ao'], [/^Level up any character's Super Attack to/, 'Subir o super ataque de uma carta qualquer até ao'], [/^Level up (.+?)['’]s? Super Attack to/, 'Subir o super ataque de $1 até ao'], [/^Exchange (\d+) (.+?), a Treasure Item obtainable from (.+?), for items at Baba's Shop$/, 'Trocar $1 $2 (saem em $3) na loja da Baba'], [/^Exchange (\d+) (.+?) for items at Baba's Shop$/, 'Trocar $1 $2 na loja da Baba'],
   [/^Collect a total of (\d+)/, 'Juntar $1'], [/^Collect /, 'Juntar '], [/^Dokkan Awaken /, 'Fazer o Dokkan Awakening de '], [/^(?:Recruit|Obtain) /, 'Ganhar '], [/^Activate /, 'Usar '], [/^Use /, 'Usar '], [/^(?:Clear|Complete) /, 'Passar '], [/^Win /, 'Vencer '], [/^Unlock /, 'Desbloquear '], [/^Reach /, 'Chegar a '], [/^Train /, 'Treinar '], [/^Perform /, 'Fazer '],
   // meio das frases
+  [/^(?:Usar|Passar) the (Support Item|Support Memory)/, 'Usar o $1'], [/(\d+) characters? em ("[^"]+") Category/g, (_, n, c) => `${many(n, 'carta', 'cartas')} da categoria ${c}`],
   [/ to transcend the UR limit/g, ' para passar a LR'], [/\ball the following characters/g, 'todas estas cartas'], [/\bthe following characters/g, 'estas cartas'], [/ with all of them on your team/g, ' com todas na equipa'], [/ on all of them/g, ' em todas'], [/ in the Dragon Ball Story/g, ' no Dragon Ball Story'], [/ to recruit /g, ' para ganhar '], [/ and recruit /g, ' e ganhar '], [/ in the (?=")/g, ' em '], [/ of the (?=")/g, ' de '],
   [/^Usar the Support Memory/, 'Usar a Support Memory'], [/,? which can be obtained in /g, ', que se ganha em '], [/ character who is equipped with a Skill Orb for (Bronze|Silver|Gold) Slots/g, (_, k) => ` carta com uma skill orb no espaço de ${{ Bronze: 'bronze', Silver: 'prata', Gold: 'ouro' }[k]}`], [/\ba carta com uma/g, 'uma carta com uma'], [/ a team that includes /g, ' uma equipa que tenha '], [/ of (\d+) Types\b/g, ' de $1 tipos'],
   [/(\d+) characters? possessing the Link Skill ("[^"]+")/g, (_, n, l) => `${many(n, 'carta', 'cartas')} com o link ${l}`], [/(\d+) characters? (?:in|of|from|belonging to) (?:the )?("[^"]+") Category/g, (_, n, c) => `${many(n, 'carta', 'cartas')} da categoria ${c}`], [/(\d+) UR or lower characters?/g, (_, n) => `${many(n, 'carta', 'cartas')} UR ou mais baixas`], [/ an Extreme Z-Awakened character/g, ' uma carta com EZA'], [/ (?:an|a) (AGL|TEQ|INT|STR|PHY) team/g, ' uma equipa $1'],
@@ -44,8 +45,11 @@ const R = [
   [new RegExp(` of a ${EV}`, 'g'), ' de um evento'], [new RegExp(` (?:of|from) (?:the|any) ${EV}`, 'g'), ' do evento'], [new RegExp(` in (?:the|any) ${EV}`, 'g'), ' no evento'], [new RegExp(`\\b[Tt]he ${EV}`, 'g'), 'o evento'], [/ (?:of|from) the Dragon Ball Story/g, ' do Dragon Ball Story'], [/ in the Dragon Ball Story/g, ' no Dragon Ball Story'], [/ (?:of|from) /g, ' de '], [/Baba's Shop/g, 'a loja da Baba'],
   [/ in (?=a parte|a fase|as fases)/g, ' em '], [/ in (?=o combate)/g, ' em '], [/ in (?=")/g, ' em '], [/ and (?=")/g, ' e '], [/ or (?=")/g, ' ou '], [/ (?:and|&) (?=(?:uma|\d+|Skill|Dragon|os|as|a|o)\b)/g, ' e '], [/ enemies\b/g, ' inimigos'], [/ bosses\b/g, ' bosses'], [/ with /g, ' com '], [/ using /g, ' com '], [/ in total/g, ' no total'], [/ (?:in|on) /g, ' em '], [/ and /g, ' e '],
   // contrações
+  [/(\d+) characters? em ("[^"]+") Category/g, (_, n, c) => `${many(n, 'carta', 'cartas')} da categoria ${c}`], [/ em the (?=")/g, ' em '], [/ de the (?=")/g, ' de '], [/ of the battle against the (\w+) Type boss/g, ' do combate com o boss $1'], [/ de the battle against the (\w+) Type boss/g, ' do combate com o boss $1'], [/^Levar a carta desta charada \((.+?)\)/, (_, c) => `Levar a carta desta charada (${RIDDLE[c] ?? c})`],
   [/ em (a|as|o|os) (?=parte|fase|fases|combate|evento|loja)/g, (_, a) => ` n${a} `], [/ de (a|as|o|os) (?=parte|fase|fases|combate|evento|loja)/g, (_, a) => ` d${a} `], [/: (inimigos|bosses)/g, ' $1'],
 ]
+// Respostas já conhecidas e tradução das charadas das missões do evento "The Devil Awakens".
+const RIDDLE = { 'the golden fighter whom the devil is obsessed with': 'o guerreiro dourado que obceca o demónio', 'the Saiyan who tried to control the devil': 'o Saiyan que tentou controlar o demónio', "the golden teen who inherited his father's will and fought the devil": 'o jovem dourado que herdou a vontade do pai', "the golden teen who inherited his father's will e fought the devil": 'o jovem dourado que herdou a vontade do pai', 'the golden fighter who resembles the young Goku': 'o guerreiro dourado parecido com o Goku em pequeno', 'the young golden fighter who has a proud father': 'o pequeno guerreiro dourado de pai orgulhoso', 'the fighter whose father is the world champion of martial arts': 'a lutadora filha do campeão mundial', 'the fighter whose father is the world champion de martial arts': 'a lutadora filha do campeão mundial' }
 const LEFT = /\b(?:the|with|your|you|when|must|this|that|from|clear|defeat|recruit|characters?|which|will|have|has|been)\b/i
 const cache = new Map()
 
@@ -56,8 +60,10 @@ export function mission(text = '') {
     const t = R.reduce((x, [a, b]) => x.replace(a, b), s.trim().replace(/[!.]+$/, '').replace(/Lv\./g, 'Lv. '))
     return t.replace(/^./, c => c.toUpperCase()) + "."
   }).join(' ').replace(/Lv\. +/g, 'Lv. ').replace(/(["[])N(x+)(["\]])/g, (_, a, n) => kept[n.length - 1])
-  cache.set(text, out)
-  return out
+  // Meio em português e meio em inglês lê-se pior do que o original.
+  const done = leftover(out) ? text : out
+  cache.set(text, done)
+  return done
 }
 // Verdadeiro se ainda sobrou inglês fora dos nomes do jogo.
 export const leftover = t => LEFT.test(t.replace(/"[^"]*"|\[[^\]]*\]/g, ''))

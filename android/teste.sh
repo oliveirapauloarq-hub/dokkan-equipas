@@ -3,12 +3,12 @@
 set -x
 P=pt.dokkan.equipas; mkdir -p fotos
 foto() { adb exec-out screencap -p > "fotos/$1.png"; }
-# Toca no centro do elemento com este texto (ou descrição).
+# Toca no centro do elemento com este texto (ou descrição); com "ver", só confirma que está no ecrã.
 toca() {
   for _ in 1 2 3 4 5 6; do
     adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml > u.xml
-    B=$(grep -oP "(text|content-desc)=\"[^\"]*$1[^\"]*\"[^>]*?bounds=\"\K\[[^\"]*" u.xml | head -1)
-    if [ -n "$B" ]; then read -r A C D E <<< "$(echo "$B" | tr -c '0-9' ' ')"; adb shell input tap $(((A+D)/2)) $(((C+E)/2)); return 0; fi
+    B=$(grep -oP "(text|content-desc)=\"[^\"]*(?:$1)[^\"]*\"[^>]*?bounds=\"\K\[[^\"]*" u.xml | head -1)
+    if [ -n "$B" ]; then [ "$2" = ver ] && return 0; read -r A C D E <<< "$(echo "$B" | tr -c '0-9' ' ')"; adb shell input tap $(((A+D)/2)) $(((C+E)/2)); return 0; fi
     sleep 2
   done
   echo "NAO ENCONTREI: $1" | tee -a fotos/erros.txt; grep -oP '(text|content-desc)="\K[^"]+' u.xml | head -40 >> fotos/erros.txt; return 1
@@ -27,14 +27,18 @@ adb shell am start -a android.intent.action.VIEW -p com.android.chrome -d "https
 # A bola é uma janela à parte, que o uiautomator não vê: toca-se onde ela nasce (encostada à direita, a um terço da altura).
 adb shell input tap 1004 1004; sleep 4; foto 4-painel-de-lado
 toca "Captar ecr"; sleep 3; toca "Captura: desligada"; sleep 4; foto 5-autorizacao
-# No simulador escolhe-se o ecrã inteiro.
-toca "single app"; sleep 2; toca "Entire screen"; sleep 2; foto 6-ecra-inteiro
-toca "Start"; sleep 5; foto 7-captura-ligada
-adb shell am start -n $P/.Painel; sleep 3
-toca "📷 Captar"; sleep 35; foto 8-resultado
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 35 ]; then
+  # Android recente: partilha uma só app (o navegador, a fazer de jogo).
+  toca "Next|Share screen|Start\b(?! rec)"; sleep 5; foto 6-escolher-a-app
+  toca "Chrome"; sleep 8
+else toca "Start now"; sleep 5; fi
+foto 7-captura-ligada
+adb shell am start -n $P/.Painel; sleep 4
+toca "Captura: ligada" ver
+toca "; Captar(?! ecr)"; sleep 40; foto 8-resultado
 toca "Boujack"; sleep 3; adb shell input keyevent BACK; sleep 3
 toca "Captura: ligada"; sleep 3; foto 9-captura-desligada
 adb shell dumpsys media_projection | head -20
-adb logcat -d -b crash > fotos/falhas.txt; adb logcat -d | grep -iE "AndroidRuntime|CONSOLE|MediaProjection" | tail -60 > fotos/registo.txt
+adb logcat -d -b crash | grep -A25 "Process: $P" > fotos/falhas.txt; adb logcat -d | grep -iE "AndroidRuntime|CONSOLE|MediaProjection" | tail -60 > fotos/registo.txt
 cat fotos/falhas.txt fotos/erros.txt 2>/dev/null
 test ! -s fotos/falhas.txt -a ! -e fotos/erros.txt
