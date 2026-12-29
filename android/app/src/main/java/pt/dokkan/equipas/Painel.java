@@ -165,7 +165,18 @@ public class Painel extends Activity {
             });
         }
         @JavascriptInterface public void desligar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.desligar(); }); }
-        @JavascriptInterface public void captar() { runOnUiThread(() -> { if (Bola.viva != null) { Bola.viva.captar(); moveTaskToBack(true); } }); }
+        /** "sim" quando o print já está autorizado. */
+        @JavascriptInterface public String print() { return Olho.autorizado(Painel.this) ? "sim" : "não"; }
+        @JavascriptInterface public void captar() {
+            runOnUiThread(() -> {
+                if (Bola.viva == null) { pedido = false; onResume(); return; }
+                if (Olho.autorizado(Painel.this) || Bola.viva.ligada()) { Bola.viva.captar(); moveTaskToBack(true); }
+                else if (!Olho.existe()) pedir(false);
+                else new AlertDialog.Builder(Painel.this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Autorizar o print")
+                    .setMessage("Para tirar um print sem partilhar o ecrã, o Android só dá um caminho: a Acessibilidade. É uma autorização forte. Esta app usa-a só para tirar um print quando carregas em Captar; não lê o que escreves.\n\nNo ecrã seguinte, escolhe Dokkan Equipas e liga. Só é preciso uma vez.")
+                    .setPositiveButton("Abrir", (d, w) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Agora não", null).show();
+            });
+        }
         @JavascriptInterface public void fechar() { runOnUiThread(() -> { if (Bola.viva != null) Bola.viva.stopSelf(); aviso("Bola fechada. Volta quando abrires a app outra vez."); }); }
         /** Guarda a imagem da equipa na galeria e abre a partilha do Android. */
         @JavascriptInterface public void partilhar(String base64) {

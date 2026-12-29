@@ -74,7 +74,7 @@ public class Bola extends Service {
 
     private void frente(boolean capta) {
         PendingIntent fechar = PendingIntent.getService(this, 1, new Intent(this, Bola.class).setAction("fechar"), PendingIntent.FLAG_IMMUTABLE), abrir = PendingIntent.getActivity(this, 2, new Intent(this, Painel.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "bola").setSmallIcon(R.drawable.aviso).setContentTitle("Bola de cristal ativa").setContentText(capta ? "Captura ligada: só lê quando carregas em Captar." : "Captura desligada.").setContentIntent(abrir).setOngoing(true)
+        Notification n = new Notification.Builder(this, "bola").setSmallIcon(R.drawable.aviso).setContentTitle("Bola de cristal ativa").setContentText(capta ? "Partilha do ecrã ligada, para ler a box." : "Toca na bola para abrir a app.").setContentIntent(abrir).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Fechar a bola", fechar).build()).build();
         int tipo = (Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0) | (capta ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0);
         startForeground(1, n, tipo);
@@ -107,7 +107,7 @@ public class Bola extends Service {
         int folga = ViewConfiguration.get(this).getScaledTouchSlop();
         bola.setOnTouchListener(new View.OnTouchListener() {
             float x0, y0; int px, py; boolean arrasta, longo;
-            final Runnable segura = () -> { longo = true; if (ligada()) captar(); else android.widget.Toast.makeText(Bola.this, "Liga primeiro a captura, no painel.", android.widget.Toast.LENGTH_LONG).show(); };
+            final Runnable segura = () -> { longo = true; if (ligada() || Olho.autorizado(Bola.this)) captar(); else android.widget.Toast.makeText(Bola.this, "Carrega primeiro em Captar, no painel, para autorizar.", android.widget.Toast.LENGTH_LONG).show(); };
             @Override public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: fio.removeCallbacks(apagar); cor(1); x0 = e.getRawX(); y0 = e.getRawY(); px = onde.x; py = onde.y; arrasta = longo = false; fio.postDelayed(segura, ViewConfiguration.getLongPressTimeout()); break;
@@ -169,9 +169,11 @@ public class Bola extends Service {
     /** Esconde a bola, espera que o jogo volte à frente e tira uma imagem. */
     void captar() {
         if (ocupada) return;
-        if (ecra == null) { entregar("null,'A captura está desligada.'"); return; }
+        boolean olho = Olho.autorizado(this);
+        if (!olho && ecra == null) { entregar("null,'Falta autorizar o print. Carrega em Captar.'"); return; }
         ocupada = true;
         bola.setVisibility(View.INVISIBLE);
+        if (olho) { fio.postDelayed(() -> print(12), 700); return; }
         fio.postDelayed(() -> {
             if (ecra == null) { fim("null,'A captura foi desligada.'"); return; }
             leitor = ImageReader.newInstance(largura, altura, PixelFormat.RGBA_8888, 2);
@@ -185,6 +187,13 @@ public class Bola extends Service {
             ecra.setSurface(leitor.getSurface());
             fio.postDelayed(tarde, 3000);
         }, 700);
+    }
+
+    /** Um só print, que nunca chega a ser um ficheiro. O Android pode demorar uns segundos a ligar o Olho. */
+    private void print(int vezes) {
+        if (Olho.vivo != null) Olho.vivo.print(b -> fim(b == null ? "null,'O Android não deixou tirar o print. Espera um segundo e tenta outra vez.'" : jpeg(b, b.getWidth(), b.getHeight())));
+        else if (vezes > 0) fio.postDelayed(() -> print(vezes - 1), 300);
+        else fim("null,'O Android ainda não ligou a autorização. Desliga e volta a ligar o Dokkan Equipas em Acessibilidade.'");
     }
 
     static File video(android.content.Context c) { return new File(c.getCacheDir(), "box.mp4"); }
@@ -223,6 +232,7 @@ public class Bola extends Service {
         ocupada = false;
         if (!entrega) { video(this).delete(); return; }
         fio.postDelayed(apagar, 1500); bola.invalidate();
+        desligar(); // a partilha do ecrã só serve para esta gravação
         entregar(bom ? "'https://telemovel.local/box.mp4'" : "null,'A gravação ficou vazia. Tenta outra vez.'");
     }
 
@@ -240,6 +250,10 @@ public class Bola extends Service {
         Image.Plane p = im.getPlanes()[0];
         int w = im.getWidth(), h = im.getHeight(), linha = p.getRowStride() / p.getPixelStride();
         Bitmap b = Bitmap.createBitmap(linha, h, Bitmap.Config.ARGB_8888); b.copyPixelsFromBuffer(p.getBuffer());
+        return jpeg(b, w, h);
+    }
+
+    private String jpeg(Bitmap b, int w, int h) {
         boolean preta = true;
         for (int y = h / 20; y < h && preta; y += h / 20) for (int x = w / 20; x < w && preta; x += w / 20) if ((b.getPixel(x, y) & 0xF0F0F0) != 0) preta = false;
         if (preta) return "null,'A imagem saiu toda preta: o jogo não deixa captar este ecrã.'";

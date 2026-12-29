@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Só pede para tirar prints: não lê o conteúdo das janelas nem recebe o que se escreve. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false" android:canTakeScreenshot="true" android:description="@string/olho" />
