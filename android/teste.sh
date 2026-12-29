@@ -13,15 +13,8 @@ toca() {
   done
   echo "NAO ENCONTREI: $1" | tee -a fotos/erros.txt; grep -oP '(text|content-desc)="\K[^"]+' u.xml | head -40 >> fotos/erros.txt; return 1
 }
-# Desce a página até o texto aparecer e toca nele.
-desce() {
-  for _ in $(seq 14); do
-    adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
-    adb exec-out cat /sdcard/u.xml | grep -qP "(text|content-desc)=\"[^\"]*(?:$1)" && break
-    adb shell input swipe 600 1500 600 900 300; sleep 1
-  done
-  adb shell input swipe 600 1500 600 1200 300; sleep 1; toca "$1"
-}
+# Desce até ao fundo da página e toca no texto. O uiautomator também lista o que está fora do ecrã, por isso não serve para saber quando parar.
+desce() { for _ in $(seq 10); do adb shell input swipe 600 1700 600 500 200; done; sleep 2; toca "$1"; }
 adb install -r app.apk
 # Sem isto o Chrome tapa a página com um pedido de notificações.
 adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS
