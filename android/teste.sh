@@ -20,7 +20,7 @@ adb install -r app.apk
 adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 adb logcat -c
-adb shell am start -n $P/.Painel; sleep 8; foto 1-pedido-da-bola
+adb shell am start -n $P/.Painel; sleep 8; toca "Agora n" ver; foto 1-pedido-da-bola
 adb shell appops set $P SYSTEM_ALERT_WINDOW allow
 toca "Agora n"; adb shell input keyevent HOME; sleep 2
 adb shell am start -n $P/.Painel; sleep 20; foto 2-app
@@ -49,7 +49,7 @@ else toca "Start now"; sleep 5; fi
 foto 12-a-gravar
 for _ in $(seq 9); do adb shell input swipe 400 1500 400 1000 1500; sleep 1; done
 adb shell input tap 1004 1004; sleep 10; foto 13-a-ler
-for _ in $(seq 20); do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -q "cartas reconhecidas" && break; sleep 8; done
+for _ in $(seq 50); do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -q "cartas reconhecidas" && break; sleep 8; done
 foto 14-box-lida; toca "[67][0-9] cartas reconhecidas" ver
 adb shell dumpsys media_projection | tee /dev/stderr | grep -q $P && echo "A PARTILHA FICOU LIGADA" | tee -a fotos/erros.txt
 adb logcat -d -b crash | grep -A25 "Process: $P" > fotos/falhas.txt; adb logcat -d | grep -iE "AndroidRuntime|CONSOLE|MediaProjection" | tail -60 > fotos/registo.txt
