@@ -2,7 +2,7 @@ import { pt } from './pt.js'
 import { readEnemies } from './inimigos.js'
 import { steps, sources, where, progress, before, advance, sequence } from './medalhas.js'
 import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
-import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, harder, calibrate } from './engine.js'
+import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, swaps, harder, calibrate } from './engine.js'
 
 const $ = s => document.querySelector(s), view = $('#view')
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -429,11 +429,14 @@ async function equipa(kind, id, cardId, step) {
   await new Promise(r => setTimeout(r, 30))
   const phases = harder(x.phases, factor), list = options(units, names, { phases, need, star })
   if (!res.isConnected) return
+  // As trocas só usam cartas prontas, mesmo quando a equipa conta com cartas por completar.
+  const spare = () => x.whole ? units : mine.filter(([, o]) => !o.todo).map(([c, o]) => unit(c, o, names)).filter(u => !out.has(u.title))
+  const line = r => r.sim ? (r.sim.won ? `${r.sim.turns} turno${r.sim.turns === 1 ? '' : 's'} · HP mínimo ${Math.round(r.sim.margin * 100)}%` : `cai na fase ${r.sim.phase} de ${r.sim.phases} · falta ${r.sim.why}`) : ''
+  const show = open => {
   const good = list.filter(r => r.sim?.verdict === 'passa').length, risky = list.filter(r => r.sim?.verdict === 'arriscado').length
   const summary = !x.phases.length ? (x.noData ? 'A fonte não tem os inimigos desta fase, por isso não consigo prever se a equipa passa.' : '')
     : good ? `${good} das ${list.length} opções devem passar este evento.` : risky ? 'Nenhuma equipa passa com folga. As marcadas como arriscadas podem conseguir.' : 'Com as cartas que marcaste, nenhuma equipa deve passar. Esta é a que chega mais longe.'
-  const line = r => r.sim ? (r.sim.won ? `${r.sim.turns} turnos · HP mínimo ${Math.round(r.sim.margin * 100)}%` : `cai na fase ${r.sim.phase} de ${r.sim.phases} · falta ${r.sim.why}`) : ''
-  res.innerHTML = `<h2>Opções de equipa</h2>${summary ? `<p>${summary}</p>` : ''}${list.map((r, i) => `<details class="box" ${i === 0 && !r.error ? 'open' : ''}><summary class="row"><div><b>${MODES[r.mode].i} ${MODES[r.mode].n}</b><div class="dim">${esc(r.error ?? line(r) ?? '')}</div></div>${r.sim ? `<span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span>` : ''}</summary>${r.error ? '' : team(r, x, items, noMem, boss)}${r.error ? '' : `<details data-friend="${i}"><summary>Melhor amigo a levar</summary><p class="dim">A procurar…</p></details>${x.key && x.phases.length ? `<div data-game="${i}"></div>` : ''}`}</details>`).join('')}${factor !== 1 ? `<p class="dim">Com os teus registos, conto com inimigos ${Math.round(Math.abs(factor - 1) * 100)}% mais ${factor > 1 ? 'fortes' : 'fracos'} do que a estimativa inicial.</p>` : ''}<p class="dim">Previsão estimada a partir das passivas, líderes, links e valores dos inimigos. Não conta com a sorte nas esferas, com os itens nem com mecânicas especiais do boss.</p>`
+  res.innerHTML = `<h2>Opções de equipa</h2>${summary ? `<p>${summary}</p>` : ''}${list.map((r, i) => `<details class="box" data-opt="${i}" ${i === open && !r.error ? 'open' : ''}><summary class="row"><div><b>${MODES[r.mode].i} ${MODES[r.mode].n}</b>${r.orig ? ' <span class="dim">com trocas</span>' : ''}<div class="dim">${esc(r.error ?? line(r) ?? '')}</div></div>${r.sim ? `<span class="v ${r.sim.verdict}">${VERDICT[r.sim.verdict]}</span>` : ''}</summary>${r.error ? '' : team(r, x, items, noMem, boss)}${r.error ? '' : `<details data-friend="${i}"><summary>Melhor amigo a levar</summary><p class="dim">A procurar…</p></details>${x.key && x.phases.length ? `<div data-game="${i}"></div>` : ''}`}</details>`).join('')}${factor !== 1 ? `<p class="dim">Com os teus registos, conto com inimigos ${Math.round(Math.abs(factor - 1) * 100)}% mais ${factor > 1 ? 'fortes' : 'fracos'} do que a estimativa inicial.</p>` : ''}<p class="dim">Previsão estimada a partir das passivas, líderes, links e valores dos inimigos. Não conta com a sorte nas esferas, com os itens nem com mecânicas especiais do boss.</p>`
   // O resultado registado serve para acertar as previsões seguintes.
   res.querySelectorAll('[data-game]').forEach(el => {
     const r = list[el.dataset.game], log = won => { const g = { key: x.key, won, team: r.team.map(u => [u.id, u.own.form, u.own.dupes ?? 0]) }; (games[current().id] ??= []).push(g); saveGames(); draw(g) }
@@ -450,19 +453,40 @@ async function equipa(kind, id, cardId, step) {
     el.dataset.done = 1
     const r = list[el.dataset.friend]
     const best = friends(r.team, whole().filter(u => !out.has(u.title)), phases, names).filter(y => !y.sim || y.sim.won || y.sim.rank > r.sim.rank)
-    el.lastElementChild.outerHTML = best.length ? `<div class="six">${best.map(y => card(y.f, 'AMIGO')).join('')}</div>${best.map(y => `<p><b>${esc(y.f.name)}</b> <span class="dim">${esc(y.f.title)}${y.sim ? ` · ${VERDICT[y.sim.verdict]} · ${line(y)}` : ''}</span></p>`).join('')}<p class="dim">Conta com um amigo na última evolução e com todas as cópias. O resultado de cima conta com um amigo igual ao teu líder.</p>` : '<p>Leva um amigo igual ao teu líder. Não encontrei outro que ajude mais.</p>'
+    el.lastElementChild.outerHTML = best.length ? `<div class="six">${best.map(y => card(y.f, 'AMIGO')).join('')}</div>${best.map(y => `<p><b>${esc(y.f.name)}</b> <span class="dim">${esc(y.f.title)}${y.sim ? ` · ${VERDICT[y.sim.verdict]} · ${line(y)}` : ''}</span></p>`).join('')}<p class="dim">Conta com um amigo na última evolução e com todas as cópias. O resultado de cima conta com ${esc(r.friend.name)} como amigo.</p>` : '<p>Leva um amigo igual ao teu líder. Não encontrei outro que ajude mais.</p>'
   }))
+  // Tocar numa carta da equipa mostra por quem a trocar sem deixar de passar.
+  res.querySelectorAll('[data-swap]').forEach(b => b.onclick = async () => {
+    const el = b.closest('[data-opt]'), k = +el.dataset.opt, r = list[k], i = +b.dataset.swap, u = r.team[i], box = el.querySelector('.alt')
+    const head = `<b>${esc(u.name)}</b> <span class="dim">${esc(u.title)}</span><p><a style="color:var(--accent)" href="#/carta/${u.id}">Abrir esta carta ›</a></p>`
+    el.querySelectorAll('[data-swap]').forEach(y => y.setAttribute('aria-pressed', y.dataset.swap === b.dataset.swap))
+    box.hidden = false; box.innerHTML = `${head}<p class="dim" role="status">A procurar alternativas…</p>`; box.scrollIntoView()
+    await new Promise(y => setTimeout(y, 30))
+    if (star && u.id === star.id) { box.innerHTML = `${head}<p class="dim">Esta equipa é feita à volta desta carta, por isso ela não se troca.</p>`; return }
+    const alt = swaps(r, i, spare(), names, { phases, need })
+    if (!box.isConnected) return
+    const ok = r.sim?.verdict === 'passa'
+    box.innerHTML = head + (alt.length ? `<p class="dim">${!r.sim ? 'Sem inimigos conhecidos não consigo garantir o resultado. Estas são as que melhor servem esta equipa.' : ok ? 'Com qualquer uma destas a equipa continua a passar.' : 'A equipa ainda não passa com folga, mas com estas não fica pior.'} Toca numa para a trocar.</p>${alt.map((y, j) => `<button class="row swap" data-use="${j}"><span style="flex:0 0 48px">${pic(y.u)}</span><span style="flex:1"><b>${esc(y.u.name)}</b> <span class="dim">${esc(y.u.title)}<br>${line(y)}</span></span>${y.sim ? `<span class="v ${y.sim.verdict}">${VERDICT[y.sim.verdict]}</span>` : ''}</button>`).join('')}`
+      : `<p>${ok ? 'Nenhuma das tuas cartas prontas a substitui sem pôr o combate em risco.' : 'Nenhuma das tuas cartas prontas faz melhor neste lugar.'}</p>`)
+    box.scrollIntoView()
+    box.querySelectorAll('[data-use]').forEach(y => y.onclick = () => { list[k] = { ...alt[y.dataset.use], orig: r.orig ?? r }; show(k); res.querySelector(`[data-opt="${k}"]`).scrollIntoView() })
+  })
+  res.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { const k = +b.closest('[data-opt]').dataset.opt; list[k] = list[k].orig; show(k); res.querySelector(`[data-opt="${k}"]`).scrollIntoView() })
+  }
+  show(0)
 }
 let pool // cartas do jogo como amigos, preparadas só quando são precisas
 
 function team(r, x, items, noMem, boss) {
-  const tag = u => u.own.form === 'base' ? u.r : u.own.form === 'eza' ? 'EZA' : 'SEZA', dmg = v => v < 1 ? '<span class="zero">0</span>' : `<span class="${v > r.hp * 0.35 ? 'hot' : ''}">${num(v)}</span>`
+  const tag = u => u.own.todo ? '⬆' : u.own.form === 'base' ? u.r : u.own.form === 'eza' ? 'EZA' : 'SEZA', dmg = v => v < 1 ? '<span class="zero">0</span>' : `<span class="${v > r.hp * 0.35 ? 'hot' : ''}">${num(v)}</span>`
+  const slot = (u, sub) => { const i = r.team.indexOf(u); return i < 0 ? card(u, sub) : `<button class="unit" data-swap="${i}" aria-label="Ver alternativas a ${esc(u.name)}"><i class="tag">${esc(sub)}</i>${pic(u)}<span>${esc(u.name)}</span></button>` }
   const mem = memories(db.extra.mem, r.team, r.mode, names, { ban: noMem })
   const advice = r.sim?.why === 'defesa' || (r.sim && r.sim.margin < 0.35) ? 'Leva itens de cura e de redução de dano para os turnos em que o HP desce mais.' : r.sim?.why === 'dano' ? 'Leva itens que sobem o ataque ou mudam esferas de Ki.' : 'Leva um item de cura e um de redução de dano, só por segurança.'
-  const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum</span><div class="rot">${rot.map((y, j) => card(y.u, j ? '2.º' : '1.º')).join('')}</div>`
-  return `<p class="dim">${MODES[r.mode].d}</p><div class="six">${card(r.leader, 'LÍDER')}${r.team.slice(1).map(u => card(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
-  <p class="dim">Líder e amigo: ${esc(r.leader.title)}, ${esc(r.leader.name)}. HP da equipa: ${num(r.hp)}.${r.missing.length ? ' <span class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</span>' : ''}</p>
-  ${r.rot.map(why).join('')}<b>Flutuantes (3.º lugar)</b><div class="rot">${r.float.map(y => card(y.u, '3.º')).join('')}</div>
+  const why = (rot, i) => `<b>Rotação ${'AB'[i]}</b> <span class="dim">${r.links[i].length} links em comum</span><div class="rot">${rot.map((y, j) => slot(y.u, j ? '2.º' : '1.º')).join('')}</div>`
+  return `<p class="dim">${MODES[r.mode].d}</p><div class="six">${slot(r.leader, 'LÍDER')}${r.team.slice(1).map(u => slot(u, tag(u))).join('')}${card(r.friend, 'AMIGO')}</div>
+  <p class="dim">Toca numa carta para veres por quem a podes trocar.${r.team.some(u => u.own.todo) ? ` Por completar: ${r.team.filter(u => u.own.todo).map(u => esc(u.name)).join(', ')}.` : ''}</p><div class="box alt" hidden></div>${r.orig ? '<p><button data-back>Voltar à equipa original</button></p>' : ''}
+  <p class="dim">${r.friend === r.leader ? 'Líder e amigo' : 'Líder'}: ${esc(r.leader.title)}, ${esc(r.leader.name)}.${r.friend === r.leader ? '' : ` Amigo: ${esc(r.friend.title)}, ${esc(r.friend.name)}.`} HP da equipa: ${num(r.hp)}.${r.missing.length ? ' <span class="hot">Não tens cartas suficientes para cumprir o que é obrigatório.</span>' : ''}</p>
+  ${r.rot.map(why).join('')}<b>Flutuantes (3.º lugar)</b><div class="rot">${r.float.map(y => slot(y.u, '3.º')).join('')}</div>
   <details><summary>Potencial e orbs desta equipa</summary><table><tr><th>Carta</th><th>1.º</th><th>2.º</th><th>Orbs</th></tr>${r.team.map(u => { const p = bestPath(u, u.own.form); return `<tr><td>${esc(u.name)}</td><td>${HIPO[p.order[0]]}</td><td>${HIPO[p.order[1]]}</td><td>${p.stat}</td></tr>` }).join('')}</table></details>
   ${r.danger.length ? `<b>Dano que vais receber no turno 5</b><table><tr><th>Carta</th><th>DEF</th><th>Red.</th><th>Normal</th><th>Super</th></tr>${[...r.rot.flat(), ...r.float].map((y, i) => `<tr><td>${esc(y.u.name)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${dmg(r.danger[i].normal)}</td><td>${dmg(r.danger[i].sup)}</td></tr>`).join('')}</table>` : `<table><tr><th>Carta</th><th>DEF t1</th><th>DEF t5</th><th>Red.</th><th>ATK t5</th></tr>${[...r.rot.flat(), ...r.float].map(y => `<tr><td>${esc(y.u.name)}</td><td>${num(y.first.def)}</td><td>${num(y.fifth.def)}</td><td>${Math.round(y.fifth.dr)}%</td><td>${num(y.fifth.atk)}</td></tr>`).join('')}</table>`}
   ${boss ? `<p class="dim">Melhor turno: ${num(r.burst)} de dano. O boss mais resistente tem ${num(boss.hp)} de HP${r.burst >= boss.hp ? ', por isso dá para one shot.' : '.'}</p>` : ''}

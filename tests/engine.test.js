@@ -145,3 +145,17 @@ test('sequência da box: adia a carta que ainda não dá para evoluir', async ()
   assert.deepEqual(out.map(x => x.ok), [2, 0, 2, 1])
   assert.deepEqual(out[0].at.map(s => s.key), ['fase/2']); assert.equal(out[1].wins.length, 1); assert.deepEqual(out[3].at, [])
 })
+
+test('trocas: a equipa continua a passar e o pedido da fase cumpre-se', async () => {
+  const { swaps } = await import('../js/engine.js')
+  const units = read('cards').filter(c => c.r === 'LR').slice(0, 60).map(c => unit(c, { form: forms(c).at(-1), dupes: 4 }, names))
+  const phases = [{ n: 'X', ty: 'STR', cl: 'Super', hp: 2e7, atk: 3e5, def: 1e5, sk: [] }], base = build(units, 'bal', names), res = { ...base, sim: simulate(base, phases) }
+  assert.equal(res.sim.verdict, 'passa')
+  const need = [{ cats: [], names: [], types: [], cls: [], ids: [res.team[1].id], n: 1 }]
+  for (const i of [0, 2]) {
+    const alt = swaps(res, i, units, names, { phases, need })
+    assert.ok(alt.length)
+    for (const a of alt) { assert.equal(a.sim.verdict, 'passa'); assert.equal(a.team[i], a.u); assert.equal(new Set(a.team.map(u => u.same)).size, 6); assert.equal(a.friend, res.friend) }
+  }
+  assert.equal(swaps(res, 1, units, names, { phases, need }).length, 0)
+})

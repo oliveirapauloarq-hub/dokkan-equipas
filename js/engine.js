@@ -401,6 +401,19 @@ export function compose(team, names, friend = team[0]) {
   return finish({ team, lead, friend }, 'win', names, null, [])
 }
 
+// Cartas que podem ocupar o lugar i sem estragar o combate: a equipa continua a passar, ou pelo menos não piora se já não passava.
+// Sem inimigos conhecidos não há previsão, e vêm as que melhor servem o estilo da equipa.
+// shortcut: testa as 150 melhores para o estilo; subir se faltarem cartas de nicho.
+export function swaps(res, i, units, names, { phases = [], need = [] } = {}, n = 8) {
+  const lead = l => u => { const a = boost(l.leader, u), b = boost(res.friend.leader, u); return { hp: a.hp + b.hp, atk: a.atk + b.atk, def: a.def + b.def } }
+  const hard = phases.length ? [...phases].sort((a, b) => b.atk - a.atk)[0] : null, enemy = hard && { ...hard, dr: enemyDr(hard) }, mode = MODES[res.mode]
+  return units.filter(u => u.id !== res.team[i].id && !res.team.some((x, j) => j !== i && x.same === u.same) && (!mode.only || mode.only(u)))
+    .map(u => ({ u, v: averages(u, mode, res.team, lead(i ? res.team[0] : u)(u)).score })).sort((a, b) => b.v - a.v).slice(0, 150)
+    .map(({ u, v }) => { const team = res.team.with(i, u), r = finish({ team, lead: lead(team[0]), friend: res.friend }, res.mode, names, enemy, need); return { ...r, u, v, sim: phases.length ? simulate(r, phases) : null } })
+    .filter(r => r.missing.length <= res.missing.length && (!r.sim || (res.sim.verdict === 'passa' ? r.sim.verdict === 'passa' : r.sim.rank >= res.sim.rank)))
+    .sort((a, b) => (b.sim?.rank ?? 0) - (a.sim?.rank ?? 0) || b.v - a.v).slice(0, n)
+}
+
 // shortcut: 4 estilos × 5 tipos de inimigo e sem afinar para cada boss; a página do evento afina e pode encontrar melhor.
 export function squads(units, names, need = []) {
   const out = new Map()
