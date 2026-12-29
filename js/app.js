@@ -349,6 +349,11 @@ function refresh() {
 }
 const atHome = () => /^(#\/inicio)?$/.test(location.hash)
 
+// Secções do Início que minimizam; ficam como o utilizador as deixou.
+const folds = JSON.parse(localStorage.getItem('seccoes') ?? '{}')
+const fold = (k, open = false) => `data-fold="${esc(k)}" ${folds[k] ?? open ? 'open' : ''}`
+const sect = (k, title, hint, body, open) => `<details class="box sect" ${fold(k, open)}><summary><h2>${title}</h2><span class="dim">${hint}</span></summary>${body}</details>`
+
 // Ecrã inicial: primeiro as missões que acabam mais cedo, depois a próxima carta a evoluir. O resto fica em "Ver mais".
 function inicio() {
   const p = verdicts(), id = current().id, few = inBox().length < 6, now = p ?? (quick?.mark === stamp() && quick.id === id ? quick : null)
@@ -360,21 +365,22 @@ function inicio() {
   const block = (b, first) => {
     const set = now?.sets[b.k]?.map(s => ({ ...s, n: s.ids.filter(i => b.ms.some(m => m.id === i)).length })).sort((x, y) => y.n - x.n)[0]
     // Primeiro as que esta equipa cumpre, depois as outras que passam.
-    const worth = m => (set?.ids.includes(m.id) ? 10 : 0) + rank[state(m)], ms = b.ms.toSorted((x, y) => worth(y) - worth(x)), most = first ? Math.max(5, set?.n ?? 0) : 3, show = ms.length <= most ? ms.length : first ? most : 0
+    const worth = m => (set?.ids.includes(m.id) ? 10 : 0) + rank[state(m)], ms = b.ms.toSorted((x, y) => worth(y) - worth(x)), most = 3, show = ms.length <= most ? ms.length : first ? most : 0
     // Cartas a completar para as que ainda não passam; vai a sugestão que serve a mais missões.
     const ways = Object.values(Object.groupBy(ms.filter(m => now?.tasks[m.id]?.[1].length), m => now.tasks[m.id][1].join())).sort((x, y) => y.length - x.length)[0]
-    return `<div class="box"><b>${esc(b.x.stage)}</b><div><span class="v ${new Date(b.ends.replace(' ', 'T') + 'Z') - Date.now() < 3 * 864e5 ? 'falha' : 'arriscado'}">⏳ ${left(b.ends)}</span> <span class="dim">${b.ms.length} ${b.ms.length === 1 ? 'missão' : 'missões'} por fazer</span></div>
+    return `<div${first ? '' : ' class="box"'}><b>${esc(b.x.stage)}</b><div><span class="v ${new Date(b.ends.replace(' ', 'T') + 'Z') - Date.now() < 3 * 864e5 ? 'falha' : 'arriscado'}">⏳ ${left(b.ends)}</span> <span class="dim">${b.ms.length} ${b.ms.length === 1 ? 'missão' : 'missões'} por fazer</span></div>
       ${set?.n ? `<p>${set.n > 1 ? `Esta equipa cumpre <b>${set.n} missões numa só partida</b>` : 'Equipa para cumprir uma das missões'}, em ${set.turns} turno${set.turns === 1 ? '' : 's'}:</p><div class="six">${set.team.map((i, j) => card(byId.get(i), j ? '' : 'LÍDER')).join('')}</div><p class="dim">Leva um amigo igual ao líder.</p>` : ''}
       ${ways ? `<p style="margin-bottom:4px">Completa ${now.tasks[ways[0].id][1].length === 1 ? 'esta carta' : 'estas cartas'} e deves conseguir <b>${ways.length === 1 ? 'mais uma missão' : `mais ${ways.length} destas missões`}</b>:</p><div class="grid">${now.tasks[ways[0].id][1].map(i => card(byId.get(i), '⬆', art(byId.get(i)))).join('')}</div>` : ''}
-      ${ms.slice(0, show).map(row).join('')}${ms.length > show ? `<details><summary>${show ? `Mais ${ms.length - show} missões` : `Ver as ${ms.length} missões`}</summary>${ms.slice(show).map(row).join('')}</details>` : ''}</div>`
+      ${ms.slice(0, show).map(row).join('')}${ms.length > show ? `<details ${fold('mais ' + b.k)}><summary>${show ? `Mais ${ms.length - show} missões` : `Ver as ${ms.length} missões`}</summary>${ms.slice(show).map(row).join('')}</details>` : ''}</div>`
   }
   const next = p && !few ? order(p)[0] : null, ev = next?.at[0]
   view.innerHTML = `${few ? '<a class="box" href="#/cartas"><b>📷 Começa por marcar as tuas cartas</b><div class="dim">Com a tua box, digo-te o que consegues passar e com que equipa.</div></a>' : p ? '' : `<p class="dim" id="run" role="status">${esc(progressText || 'A preparar as previsões com a tua box…')}</p>`}
-    <h2>1. Missões que acabam primeiro</h2>${todo.length ? block(todo[0], true) : '<p class="box">Não tens missões com prazo por fazer. 👏</p>'}
-    ${todo.length > 1 || others.length ? `<details class="box"><summary><b>Outras missões com prazo</b> <span class="dim">${todo.slice(1).reduce((a, b) => a + b.ms.length, others.length)}</span></summary>${todo.slice(1).map(b => block(b)).join('')}${others.length ? `<div class="box"><b>Não dependem da equipa</b>${others.map(o => `<div class="row task"><div>${esc(o.m.d || o.m.n)}<div class="dim">${left(o.ends)}</div></div><button data-did="${o.m.id}">Já fiz</button></div>`).join('')}</div>` : ''}</details>` : ''}
-    ${next ? `<h2>2. Próxima carta a evoluir</h2><div class="box"><div class="row"><div style="flex:0 0 72px">${card(next.c, '', art(next.c))}</div><div><b>${next.step ? next.step.name : 'Sem passos com medalhas'}</b>${next.wins.length ? `<div class="dim">Com ela pronta, deves passar pelo menos mais ${next.wins.length} combate${next.wins.length === 1 ? '' : 's'}.</div>` : ''}</div></div>
-      ${ev ? `<h2>Evento para as medalhas</h2><a class="box" style="margin:0" href="#/equipa/${ev.key}/${next.c.id}/${next.i}"><b>${esc(ev.name)}</b> <span class="dim">${esc(ev.diff ?? '')}</span><div style="color:var(--accent)">Ver a equipa para passar ›</div></a>` : ''}<p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver a sequência toda ›</a></p></div>` : ''}
-    <details class="box"><summary><b>Ver mais</b></summary>${MORE}</details>`
+    ${sect('missoes', '⏳ Missões que acabam primeiro', todo.length ? `${left(todo[0].ends)} · ${todo[0].ms.length} por fazer` : 'nenhuma por fazer', todo.length ? block(todo[0], true) : '<p>Não tens missões com prazo por fazer. 👏</p>', true)}
+    ${todo.length > 1 || others.length ? sect('outras', '🎯 Outras missões com prazo', `${todo.slice(1).reduce((a, b) => a + b.ms.length, others.length)} por fazer`, `${todo.slice(1).map(b => block(b)).join('')}${others.length ? `<div class="box"><b>Não dependem da equipa</b>${others.map(o => `<div class="row task"><div>${esc(o.m.d || o.m.n)}<div class="dim">${left(o.ends)}</div></div><button data-did="${o.m.id}">Já fiz</button></div>`).join('')}</div>` : ''}`) : ''}
+    ${next ? sect('carta', '⬆ Próxima carta a evoluir', esc(next.c.name), `<div class="row"><div style="flex:0 0 72px">${card(next.c, '', art(next.c))}</div><div><b>${next.step ? next.step.name : 'Sem passos com medalhas'}</b>${next.wins.length ? `<div class="dim">Com ela pronta, deves passar pelo menos mais ${next.wins.length} combate${next.wins.length === 1 ? '' : 's'}.</div>` : ''}</div></div>
+      ${ev ? `<h3>Evento para as medalhas</h3><a class="box" style="margin:0" href="#/equipa/${ev.key}/${next.c.id}/${next.i}"><b>${esc(ev.name)}</b> <span class="dim">${esc(ev.diff ?? '')}</span><div style="color:var(--accent)">Ver a equipa para passar ›</div></a>` : ''}<p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver a sequência toda ›</a></p>`) : ''}
+    ${sect('mais', '☰ Ver mais', 'sequência, equipa livre, contas e novidades', MORE)}`
+  view.querySelectorAll('[data-fold]').forEach(d => d.ontoggle = () => { folds[d.dataset.fold] = d.open; localStorage.setItem('seccoes', JSON.stringify(folds)) })
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
 const MORE = [['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
