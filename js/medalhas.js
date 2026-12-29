@@ -86,3 +86,9 @@ export function sequence(mine, plan, can, map) {
   rest.forEach(([, x]) => put(x))
   return out
 }
+
+// Desenhos da carta em cada etapa: [antes de evoluir, depois do 1.º passo, ...]. O EZA não muda o desenho.
+export function stages(c) {
+  const ids = [c.path[0]?.match(/\{(\d+)\}/)?.[1], ...steps(c.path).filter(x => x.kind === 'z' || x.kind === 'dokkan').map(x => x.id)].filter(Boolean).map(Number)
+  return ids.filter((x, i) => x !== ids[i - 1]).map(i => Math.floor(i / 10) * 10)
+}

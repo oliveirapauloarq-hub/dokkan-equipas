@@ -174,3 +174,11 @@ test('missões com prazo: junta as que cabem numa partida e diz que cartas compl
   const none = chores([], lr.map(c => mk(c, true)), list.slice(0, 1), names)
   assert.equal(none.tasks[1][0], 'cartas'); assert.ok(none.tasks[1][1].length); assert.deepEqual(none.sets, {})
 })
+
+test('etapas: o desenho por evoluir não se confunde com o final', async () => {
+  const { stages } = await import('../js/medalhas.js')
+  const get = id => stages(read('cards').find(c => c.id === id))
+  assert.deepEqual(get(1034591), [1034570, 1034570, 1034580, 1034590]) // Trunks AGL: o Z-Awakening não muda o desenho
+  assert.deepEqual(get(1012220), [1012220, 1012220]) // SSR
+  assert.deepEqual(get(1021651), [1021650])
+})
