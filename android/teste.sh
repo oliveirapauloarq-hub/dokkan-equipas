@@ -46,6 +46,18 @@ toca "Melhor equipa para"; sleep 15; desce "Partilhar esta equipa"; sleep 15; de
 adb shell content query --uri content://media/external/images/media --projection _display_name | grep -q equipa-dokkan || echo "NAO GUARDOU A IMAGEM" | tee -a fotos/erros.txt
 for _ in 1 2 3; do adb shell input keyevent BACK; sleep 3; done
 toca "Captura: ligada"; sleep 3; foto 9-captura-desligada
+# Ler a box a deslizar: o navegador mostra uma box a fingir, com 75 cartas.
+python3 -m http.server 8000 --directory android >/dev/null 2>&1 & adb reverse tcp:8000 tcp:8000
+adb shell am start -a android.intent.action.VIEW -p com.android.chrome -d "http://localhost:8000/box.html"; sleep 15; foto 11-box
+adb shell input tap 1004 1004; sleep 4
+toca "Ler a box a deslizar"; sleep 4
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 35 ]; then toca "Next|Share screen|Start\b(?! rec)"; sleep 5; toca "Chrome"; sleep 6
+else toca "Start now"; sleep 5; fi
+foto 12-a-gravar
+for _ in $(seq 9); do adb shell input swipe 400 1500 400 1000 1500; sleep 1; done
+adb shell input tap 1004 1004; sleep 10; foto 13-a-ler
+for _ in $(seq 20); do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -q "cartas reconhecidas" && break; sleep 8; done
+foto 14-box-lida; toca "[67][0-9] cartas reconhecidas" ver
 adb shell dumpsys media_projection | head -20
 adb logcat -d -b crash | grep -A25 "Process: $P" > fotos/falhas.txt; adb logcat -d | grep -iE "AndroidRuntime|CONSOLE|MediaProjection" | tail -60 > fotos/registo.txt
 cat fotos/falhas.txt fotos/erros.txt 2>/dev/null

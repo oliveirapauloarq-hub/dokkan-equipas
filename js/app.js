@@ -131,7 +131,7 @@ function cartas() {
     if (own[c.id]) delete own[c.id]; else own[c.id] = { form: 'base', dupes: 0 }
     saveOwn(); b.classList.toggle('off', !own[c.id]); b.setAttribute('aria-pressed', !!own[c.id]); b.innerHTML = pic(c, art(c)) + state(c)
   })
-  $('#read').onclick = $('#read2').onclick = () => $('#shots').click()
+  $('#read').onclick = $('#read2').onclick = () => phone?.gravar ? location.hash = '#/captar' : $('#shots').click()
   $('#shots').onchange = e => { if (e.target.files.length) readShots([...e.target.files]) }
   $('#exp').onclick = () => { if (phone) return phone.guardar('dokkan-box.json', JSON.stringify(own)); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(own)], { type: 'application/json' })); a.download = 'dokkan-box.json'; a.click(); URL.revokeObjectURL(a.href) }
   $('#imp').onclick = () => $('#file').click()
@@ -179,13 +179,14 @@ let boxShots = [], cardIndex, stageIndex
 function captar() {
   const on = phone?.estado() === 'ligado'
   view.innerHTML = `<p>${phone ? 'Põe o jogo no ecrã que queres ler, abre a bola e carrega em "Captar".' : 'Escolhe um print do jogo.'} Leio três coisas: <b>os links de uma carta</b> (com o nome dela à vista), <b>um evento</b> (abre a melhor equipa) e <b>a tua box</b> (ecrã Character Growth, separador Training).</p>
-    ${phone ? `<div class="bar"><button id="sw" role="switch" aria-checked="${on}">Captura: ${on ? 'ligada ✓' : 'desligada'}</button><button class="main" id="cap" ${on ? '' : 'disabled'}>📷 Captar</button></div>` : '<div class="bar"><button class="main" id="cap">📷 Escolher print</button><input id="file" type="file" accept="image/*" multiple hidden></div>'}<div id="out" role="status"></div><p class="dim">As imagens são lidas no telemóvel e não são enviadas para lado nenhum.</p>${phone ? '<p class="dim">No Android 14 ou mais recente, escolhe "Uma única app" e depois o Dokkan: assim só o jogo é lido. Atalho: com a captura ligada, mantém o dedo na bola para captar logo.</p><p><button id="shut">Fechar a bola</button></p>' : ''}`
+    ${phone?.gravar ? '<button class="main" id="rec">🎬 Ler a box a deslizar</button><p class="dim">Abre a box no jogo antes de carregares. Depois desliza a lista devagar até ao fim e toca na bola para acabar. A app lê as cartas sozinha.</p>' : phone ? '<p class="dim">Há uma versão nova da app, que lê a box enquanto deslizas a lista.</p>' : ''}${phone ? `<div class="bar"><button id="sw" role="switch" aria-checked="${on}">Captura: ${on ? 'ligada ✓' : 'desligada'}</button><button class="main" id="cap" ${on ? '' : 'disabled'}>📷 Captar</button></div>` : '<div class="bar"><button class="main" id="cap">📷 Escolher print</button><input id="file" type="file" accept="image/*" multiple hidden></div>'}<div id="out" role="status"></div><p class="dim">As imagens são lidas no telemóvel e não são enviadas para lado nenhum.</p>${phone ? '<p class="dim">No Android 14 ou mais recente, escolhe "Uma única app" e depois o Dokkan: assim só o jogo é lido. Atalho: com a captura ligada, mantém o dedo na bola para captar logo.</p><p><button id="shut">Fechar a bola</button></p>' : ''}`
+  $('#rec')?.addEventListener('click', () => phone.gravar())
   if (phone) { $('#sw').onclick = () => on ? phone.desligar() : phone.ligar(); $('#cap').onclick = () => { $('#out').innerHTML = '<p class="empty">A captar…</p>'; phone.captar() }; $('#shut').onclick = () => phone.fechar() }
   else { $('#cap').onclick = () => $('#file').click(); $('#file').onchange = e => look([...e.target.files]) }
   if (boxShots.length) showShots()
 }
 // Chamadas pela app Android: a imagem captada (ou null, com o motivo) e a mudança de estado da captura.
-window.telemovelImagem = async (data, why) => { if (!$('#cap')) { location.hash = '#/captar'; await new Promise(r => setTimeout(r, 100)) } if (!data) { const o = $('#out'); if (o) o.innerHTML = `<p class="empty">${esc(why)}</p>`; return } look([new File([await (await fetch(data)).blob()], 'ecrã', { type: 'image/jpeg' })]) }
+window.telemovelImagem = async (data, why) => { if (!$('#cap')) { location.hash = '#/captar'; await new Promise(r => setTimeout(r, 100)) } if (!data) { const o = $('#out'); if (o) o.innerHTML = `<p class="empty">${esc(why)}</p>`; return } const r = await fetch(data).catch(() => null); if (!r?.ok) { $('#out').innerHTML = '<p class="empty">Perdi a gravação. Tenta outra vez.</p>'; return } const b = await r.blob(); b.type.startsWith('video/') ? readShots([new File([b], 'gravação', { type: b.type })]) : look([new File([b], 'ecrã', { type: 'image/jpeg' })]) }
 window.telemovelEstado = () => { if (/^#\/captar/.test(location.hash)) captar() }
 function showShots() {
   $('#out').innerHTML = `<div class="box"><b>${boxShots.length} ${boxShots.length === 1 ? 'ecrã' : 'ecrãs'} da box</b><p class="dim">Desliza a lista no jogo e capta outra vez até ao fim. Depois atualiza.</p><div class="bar"><button class="main" id="update">Atualizar a minha box</button><button id="clear">Limpar</button></div></div>`

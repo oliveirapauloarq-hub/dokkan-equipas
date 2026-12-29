@@ -32,7 +32,7 @@ public class Painel extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> escolha;
     private String texto;
-    private boolean pedido, carregada;
+    private boolean pedido, carregada, gravarDepois;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -49,6 +49,14 @@ public class Painel extends Activity {
                 if (r.getUrl().toString().startsWith(SITE)) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception e) { /* sem navegador */ }
                 return true;
+            }
+            // O vídeo da box só existe neste telemóvel: a página pede-o a um endereço que não sai daqui, e o ficheiro apaga-se logo.
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                if (!"telemovel.local".equals(r.getUrl().getHost())) return null;
+                try {
+                    java.io.File f = Bola.video(Painel.this); java.io.InputStream s = new java.io.FileInputStream(f); f.delete();
+                    return new android.webkit.WebResourceResponse("video/mp4", null, 200, "OK", java.util.Map.of("Access-Control-Allow-Origin", SITE.substring(0, SITE.indexOf('/', 8))), s);
+                } catch (java.io.IOException e) { return new android.webkit.WebResourceResponse("text/plain", "utf-8", 404, "Not Found", java.util.Map.of(), new java.io.ByteArrayInputStream(new byte[0])); }
             }
             @Override public void onPageFinished(WebView v, String url) { carregada = true; entregar(); }
         });
@@ -123,7 +131,8 @@ public class Painel extends Activity {
             try (OutputStream o = getContentResolver().openOutputStream(d.getData())) { o.write(texto.getBytes(StandardCharsets.UTF_8)); aviso("Cópia guardada."); }
             catch (Exception e) { aviso("Não consegui guardar a cópia."); }
         } else if (que == CAPTAR && res == RESULT_OK && d != null) {
-            startForegroundService(new Intent(this, Bola.class).putExtra("res", res).putExtra("dados", d));
+            startForegroundService(new Intent(this, Bola.class).putExtra("res", res).putExtra("dados", d).putExtra("gravar", gravarDepois));
+            if (gravarDepois) moveTaskToBack(true);
         }
     }
 
@@ -142,9 +151,15 @@ public class Painel extends Activity {
     /** O que a página pode pedir ao telemóvel. */
     private class Ponte {
         @JavascriptInterface public String estado() { Bola b = Bola.viva; return b != null && b.ligada() ? "ligado" : "desligado"; }
-        @JavascriptInterface public void ligar() {
+        @JavascriptInterface public void ligar() { pedir(false); }
+        /** Grava enquanto se desliza a box; se a captura estiver desligada, pede-a primeiro. */
+        @JavascriptInterface public void gravar() {
+            runOnUiThread(() -> { if (Bola.viva != null && Bola.viva.ligada()) { Bola.viva.gravar(); moveTaskToBack(true); } else pedir(true); });
+        }
+        private void pedir(boolean grava) {
             runOnUiThread(() -> {
                 if (Bola.viva == null) { pedido = false; onResume(); return; }
+                gravarDepois = grava;
                 // No Android 14 ou mais recente, o próprio sistema pergunta se é uma só app (o jogo) ou o ecrã todo.
                 startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), CAPTAR);
             });

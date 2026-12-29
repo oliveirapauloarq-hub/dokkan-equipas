@@ -1,0 +1,6 @@
+<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Box</title><style>body{margin:0;background:#123}img{position:absolute}</style><script>
+// Box a fingir para o teste no simulador, com as medidas do jogo num ecrã de 1080 de largura.
+const u = innerWidth / 1080, ids = [1007390,1025090,1033730,1027580,1034200,1022700,1022450,1034700,1034410,1032710,1026790,1013770,1033590,1019300,1032980,1024990,1032550,1032360,1023380,1032660,1030210,1022090,1031750,1021140,1012770,1031470,1031770,1031810,1031340,1008630,1010660,1029830,1022420,1030480,1030570,1023810,1030180,1029850,1023190,1030220,1021810,1030040,1017470,1005440,1029360,1020050,1029050,1019990,1028020,1029000,1028570,1012000,1028810,1013120,1015210,1014710,1019400,1028280,1015810,1016400,1009970,1018030,1020670,1027780,1026940,1027250,1017080,1016840,1015050,1011070,1026850,1011150,1026030,1013590,1017630]
+ids.forEach((id, i) => { const m = new Image(); m.src = `https://cdn.dokkan.fyi/assets/en/character/thumb/card_${id}_thumb/card_${id}_thumb.png`; m.style.cssText = `width:${250 * .845 * u}px;left:${(i % 5 * 217.7 - 1) * u}px;top:${(300 + Math.floor(i / 5) * 252.8) * u}px`; document.documentElement.append(m) })
+document.documentElement.style.height = (300 + Math.ceil(ids.length / 5) * 252.8 + 900) * u + 'px'
+</script>

@@ -17,6 +17,7 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -31,8 +32,9 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 
-/** A bola de cristal por cima do jogo, e a captura do ecrã. Só tira imagem quando se pede. */
+/** A bola de cristal por cima do jogo, e a captura do ecrã. Só tira imagem ou grava quando se pede. */
 public class Bola extends Service {
     static Bola viva;
     /** Argumentos de telemovelImagem(...) à espera de o painel abrir. */
@@ -47,6 +49,7 @@ public class Bola extends Service {
     private ImageReader leitor;
     private int largura, altura;
     private boolean ocupada;
+    private MediaRecorder gravador;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -65,7 +68,7 @@ public class Bola extends Service {
         if (i != null && "fechar".equals(i.getAction())) { stopSelf(); return START_NOT_STICKY; }
         Intent dados = i == null ? null : (Intent) i.getParcelableExtra("dados");
         frente(dados != null || ligada());
-        if (dados != null) ligar(i.getIntExtra("res", Activity.RESULT_CANCELED), dados);
+        if (dados != null) { ligar(i.getIntExtra("res", Activity.RESULT_CANCELED), dados); if (i.getBooleanExtra("gravar", false)) gravar(); }
         return START_NOT_STICKY;
     }
 
@@ -91,7 +94,9 @@ public class Bola extends Service {
             final Drawable d = getDrawable(R.drawable.bola); final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c) {
                 int f = getWidth() / 3; d.setBounds(-f, -f, getWidth() + f, getHeight() + f); d.draw(c);
-                if (ligada()) { p.setColor(0xFFFFFFFF); c.drawCircle(getWidth() * .82f, getHeight() * .18f, dp(7), p); p.setColor(0xFF1FA34A); c.drawCircle(getWidth() * .82f, getHeight() * .18f, dp(5), p); }
+                if (gravador != null) { // a gravar: quadrado de parar
+                    float m = getWidth() / 2f, q = dp(10); p.setColor(0xFFFFFFFF); c.drawCircle(m, m, dp(20), p); p.setColor(0xFFD01C27); c.drawRect(m - q, m - q, m + q, m + q, p);
+                } else if (ligada()) { p.setColor(0xFFFFFFFF); c.drawCircle(getWidth() * .82f, getHeight() * .18f, dp(7), p); p.setColor(0xFF1FA34A); c.drawCircle(getWidth() * .82f, getHeight() * .18f, dp(5), p); }
             }
         };
         bola.setContentDescription("Abrir o Dokkan Equipas");
@@ -119,7 +124,7 @@ public class Bola extends Service {
                 return true;
             }
         });
-        bola.setOnClickListener(v -> abrir());
+        bola.setOnClickListener(v -> { if (gravador != null) terminar(true); else abrir(); });
         try { janelas.addView(bola, onde); } catch (RuntimeException e) { bola = null; stopSelf(); } // a autorização foi retirada
     }
 
@@ -139,10 +144,10 @@ public class Bola extends Service {
         if (projecao == null) { frente(false); return; }
         projecao.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() { limpar(); }
-            @Override public void onCapturedContentResize(int w, int h) { largura = w; altura = h; if (ecra != null) ecra.resize(w, h, medidas().densityDpi); }
+            @Override public void onCapturedContentResize(int w, int h) { largura = w; altura = h; if (ecra != null && gravador == null) ecra.resize(w, h, medidas().densityDpi); }
         }, fio);
         DisplayMetrics m = medidas(); largura = m.widthPixels; altura = m.heightPixels;
-        // Sem superfície não há imagens: o ecrã só é lido em captar().
+        // Sem superfície não há imagens: o ecrã só é lido em captar() e gravar().
         ecra = projecao.createVirtualDisplay("captura", largura, altura, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, fio);
         mudou();
     }
@@ -151,6 +156,7 @@ public class Bola extends Service {
 
     private void limpar() {
         if (projecao == null) return;
+        terminar(viva == this);
         projecao = null;
         if (ecra != null) { ecra.release(); ecra = null; }
         if (leitor != null) { leitor.close(); leitor = null; }
@@ -179,6 +185,45 @@ public class Bola extends Service {
             ecra.setSurface(leitor.getSurface());
             fio.postDelayed(tarde, 3000);
         }, 700);
+    }
+
+    static File video(android.content.Context c) { return new File(c.getCacheDir(), "box.mp4"); }
+
+    /** Grava o ecrã, sem som, enquanto a pessoa desliza a box. Acaba ao tocar na bola, ao desligar a captura ou ao fim de 3 minutos. */
+    void gravar() {
+        if (ocupada || ecra == null) return;
+        ocupada = true;
+        fio.postDelayed(() -> {
+            if (ecra == null) { ocupada = false; return; }
+            // A página lê a 1080 de largura: mais do que isso só pesava.
+            float k = Math.min(1f, 1080f / largura); int w = Math.round(largura * k) & ~1, h = Math.round(altura * k) & ~1;
+            MediaRecorder g = new MediaRecorder();
+            try {
+                g.setVideoSource(MediaRecorder.VideoSource.SURFACE); g.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); g.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+                g.setVideoSize(w, h); g.setVideoFrameRate(30); g.setVideoEncodingBitRate(8_000_000); g.setMaxDuration(180_000); g.setOutputFile(video(this));
+                g.setOnInfoListener((r, que, x) -> { if (que == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) terminar(true); });
+                g.prepare();
+                ecra.resize(w, h, medidas().densityDpi); ecra.setSurface(g.getSurface());
+                g.start();
+            } catch (Exception e) {
+                android.util.Log.e("Bola", "gravar", e); g.release(); ecra.setSurface(null); ecra.resize(largura, altura, medidas().densityDpi); fim("null,'Não consegui gravar o ecrã. Tenta outra vez, ou usa Captar.'"); return;
+            }
+            gravador = g; fio.removeCallbacks(apagar); cor(1); bola.invalidate();
+            android.widget.Toast.makeText(this, "A gravar: desliza a box até ao fim e toca na bola para acabar.", android.widget.Toast.LENGTH_LONG).show();
+        }, 700);
+    }
+
+    private void terminar(boolean entrega) {
+        if (gravador == null) return;
+        MediaRecorder g = gravador; gravador = null;
+        boolean bom = true;
+        try { g.stop(); } catch (RuntimeException e) { bom = false; } // parou antes de haver imagens
+        g.release();
+        if (ecra != null) { ecra.setSurface(null); ecra.resize(largura, altura, medidas().densityDpi); }
+        ocupada = false;
+        if (!entrega) { video(this).delete(); return; }
+        fio.postDelayed(apagar, 1500); bola.invalidate();
+        entregar(bom ? "'https://telemovel.local/box.mp4'" : "null,'A gravação ficou vazia. Tenta outra vez.'");
     }
 
     private void fim(String s) {
