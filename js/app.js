@@ -1,6 +1,7 @@
 import { pt } from './pt.js'
 import { readEnemies } from './inimigos.js'
-import { findRows, readCell, WIDTH } from './retratos.js'
+import { steps, sources, where } from './medalhas.js'
+import { findRows, readCell, sure, follow, WIDTH } from './retratos.js'
 import { MODES, forms, unit, options, memories, requirements, banned, enemyDr, potential, compose, friends, harder, calibrate } from './engine.js'
 
 const $ = s => document.querySelector(s), view = $('#view')
@@ -63,7 +64,8 @@ function cartas() {
   const cats = [...names.cats].sort((a, b) => a[1].localeCompare(b[1]))
   const sel = (k, label, list) => `<select data-f="${k}" aria-label="${label}"><option value="">${label}</option>${list.map(([v, n]) => `<option value="${esc(v)}" ${filter[k] == v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
   view.innerHTML = `<div class="bar"><input data-f="q" type="search" placeholder="Procurar por nome ou título" aria-label="Procurar" value="${esc(filter.q)}">${sel('ty', 'Tipo', ['AGL', 'TEQ', 'INT', 'STR', 'PHY'].map(x => [x, x]))}${sel('r', 'Raridade', Object.keys(ORDER).map(x => [x, x]))}${sel('own', 'Todas', [['1', 'Tenho'], ['0', 'Não tenho']])}${sel('cat', 'Categoria', cats)}</div>
-  <button class="main" id="read">📷 Ler prints da minha box</button><input id="shots" type="file" accept="image/*" multiple hidden>
+  <button class="main" id="read">📷 Ler a minha box (vídeo ou prints)</button><input id="shots" type="file" accept="image/*,video/*" multiple hidden>
+  <details><summary>Como ler a box</summary><p class="dim">Liga a gravação de ecrã do telemóvel, com o jogo já no ecrã Character Growth, separador Training, no topo da lista. Espera um segundo e desliza devagar até ao fim. Depois carrega aqui o vídeo. Também podes usar prints. Nada sai do telemóvel.</p></details>
   <p class="dim">Toca numa carta para a marcar. Mantém o dedo em cima para ver os detalhes. A seta ⬆ indica as que ainda tens por evoluir ou treinar.</p><div id="list"></div><details><summary>Guardar ou repor a minha box</summary><div class="bar"><button id="exp">Guardar cópia</button><button id="imp">Repor cópia</button><input id="file" type="file" accept=".json" hidden></div></details>`
   let shown = 120
   const draw = () => {
@@ -99,6 +101,27 @@ function cartas() {
   draw()
 }
 
+// Dá as imagens de um vídeo, já com a largura certa. see devolve o salto até à próxima (em segundos), null para tentar mais perto ou false para parar.
+async function frames(file, see) {
+  const v = Object.assign(document.createElement('video'), { muted: true, playsInline: true, preload: 'auto', src: URL.createObjectURL(file) })
+  const on = (name, act) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('o vídeo não responde')), 15000); v.addEventListener(name, () => { clearTimeout(t); ok() }, { once: true }); v.addEventListener('error', () => { clearTimeout(t); no(v.error ?? new Error('vídeo')) }, { once: true }); act?.() })
+  try {
+    await on('loadeddata', () => v.load())
+    // Algumas gravações não trazem a duração: só se sabe depois de saltar para o fim.
+    if (!isFinite(v.duration)) { await on('seeked', () => { v.currentTime = 1e7 }) }
+    const end = isFinite(v.duration) ? v.duration : v.currentTime, cv = document.createElement('canvas')
+    cv.width = WIDTH; cv.height = Math.round(v.videoHeight * WIDTH / v.videoWidth)
+    const g = cv.getContext('2d', { willReadFrequently: true })
+    for (let t = 0, gap = 0.1; t < end;) {
+      await on('seeked', () => { v.currentTime = t + 0.001 })
+      g.drawImage(v, 0, 0, cv.width, cv.height)
+      const next = await see(g.getImageData(0, 0, cv.width, cv.height), t / end, gap)
+      if (next === false) return
+      if (next === null) { t += 0.1 - gap; gap = 0.1 } else { gap = next; t += gap }
+    }
+  } finally { URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load() }
+}
+
 // Reconhece as cartas nos prints e pede confirmação antes de mexer na box.
 async function readShots(files) {
   const pause = () => new Promise(r => setTimeout(r)), found = new Map(), odd = []
@@ -107,7 +130,33 @@ async function readShots(files) {
   if (!data) { step.textContent = 'Não consegui carregar os retratos. Verifica a internet e tenta outra vez.'; return }
   const px = Uint8Array.from(atob(data.px), c => c.charCodeAt(0)), count = data.ids.length, who = new Map()
   for (const c of db.cards) for (const [i, final] of [[c.img, true], ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => [Math.floor(m[1] / 10) * 10, false]))]) if (!who.has(i) || final) who.set(i, { c, final })
+  // Escurecida na lista de treino e já na forma final: está no nível máximo.
+  const keep = r => {
+    const hit = who.get(data.ids[r.i])
+    if (!hit) return
+    const was = found.get(hit.c.id)
+    found.set(hit.c.id, { c: hit.c, ready: (hit.final && r.light < 0.7) || !!was?.ready, final: hit.final || !!was?.final })
+  }
   for (const [n, f] of files.entries()) {
+    if (f.type.startsWith('video/')) {
+      const run = follow(px, count)
+      let kept = 0
+      try {
+        await frames(f, async (im, part, gap) => {
+          const moved = run.feed(im, gap <= 0.1)
+          if (moved === null) return null
+          for (; kept < run.cells.length; kept++) keep(run.cells[kept])
+          step.textContent = `A ler o vídeo: ${Math.round(part * 100)}% · ${found.size} cartas encontradas`; await pause()
+          return step.isConnected && Math.min(0.4, Math.max(0.1, gap * 300 / Math.max(moved, 1))) // cerca de 300 px por salto
+        })
+      } catch (e) { console.error(e); odd.push(`${f.name}: não consegui ler o vídeo até ao fim`) }
+      if (!step.isConnected) return
+      run.end()
+      if (!run.cells.length) odd.push(`${f.name}: não encontrei a box neste vídeo`)
+      if (run.lost) odd.push(`${f.name}: em ${run.lost} momento${run.lost > 1 ? 's' : ''} a lista andou depressa demais e podem faltar cartas. Grava outra vez mais devagar, que estas ficam guardadas`)
+      if (run.unread) odd.push(`${f.name}: ${run.unread} carta${run.unread > 1 ? 's' : ''} que não consegui reconhecer`)
+      continue
+    }
     let im
     try {
       const b = await createImageBitmap(f), cv = document.createElement('canvas')
@@ -119,21 +168,18 @@ async function readShots(files) {
     const y0 = findRows(im, px, count)
     let good = 0
     for (let k = 0; k < 25; k++) {
-      const r = readCell(im, px, count, y0, Math.floor(k / 5), k % 5), hit = who.get(data.ids[r.i])
+      const r = readCell(im, px, count, y0, Math.floor(k / 5), k % 5)
       if (k % 5 === 4) { step.textContent = `Print ${n + 1} de ${files.length} · ${found.size} cartas encontradas`; await pause() }
       if (!step.isConnected) return
-      if (r.like < 0.6 || r.gap < 0.12 || !hit) continue
-      good++
-      // Escurecida na lista de treino e já na forma final: está no nível máximo.
-      const ready = hit.final && r.light < 0.7, was = found.get(hit.c.id)
-      found.set(hit.c.id, { c: hit.c, ready: ready || !!was?.ready, final: hit.final || !!was?.final })
+      if (!sure(r)) continue
+      good++; keep(r)
     }
     if (good < 5) odd.push(`${f.name}: só reconheci ${good} cartas`)
   }
   const all = [...found.values()], fresh = all.filter(x => !own[x.c.id]), up = all.filter(x => x.ready && own[x.c.id]?.todo), ask = all.filter(x => x.final && !x.ready && (!own[x.c.id] || own[x.c.id].todo))
   const box = (x, on) => `<label class="unit">${pic(x.c)}<span>${esc(x.c.name)}</span><input type="checkbox" value="${x.c.id}" ${on ? 'checked' : ''}></label>`
   view.innerHTML = `<h2>${all.length} cartas reconhecidas</h2><p>${fresh.length} são novas na ${esc(current().name)} e ${all.length - fresh.length} já lá estavam. Nada é apagado.</p>
-    ${odd.length ? `<div class="box"><b>Prints com problemas</b>${odd.map(o => `<div class="dim">${esc(o)}</div>`).join('')}<div class="dim">Usa prints inteiros do ecrã Character Growth, no separador Training.</div></div>` : ''}
+    ${odd.length ? `<div class="box"><b>A confirmar</b>${odd.map(o => `<div class="dim">${esc(o)}</div>`).join('')}<div class="dim">Usa o ecrã Character Growth, no separador Training, sem cortar a imagem.</div></div>` : ''}
     ${ask.length ? `<h3>Quais destas já estão treinadas?</h3><p class="dim">Já estão na forma final, mas o nível não se lê no print. As que não marcares ficam fora das equipas.</p><div class="grid" id="ask">${ask.map(x => box(x)).join('')}</div>` : ''}
     ${fresh.length ? `<h3>Cartas novas</h3><p class="dim">Tira o visto às que estiverem erradas.</p><div class="grid" id="new">${fresh.map(x => box(x, true)).join('')}</div>` : ''}
     <p>${all.length ? `<button class="main" id="keep">Guardar na ${esc(current().name)}</button>` : ''}</p><p><button id="drop">Cancelar</button></p>`
@@ -156,6 +202,23 @@ function potencial(c, form) {
     <p><b>Skill orbs:</b> ${HIPO[p.order[0]]} + ${p.stat} nos três espaços. Se te faltarem, usa ${HIPO[p.order[1]]} + ${p.stat}.</p><p class="dim">Sugestão calculada a partir da passiva e do super ataque desta forma da carta.</p>`
 }
 
+let medalMap // construído na primeira carta aberta
+// "Goku [Rainbow]" → "Goku [Arco-íris]", só para mostrar.
+const medal = n => n.replace(/\[(Bronze|Silver|Gold|Rainbow)\]/, (_, k) => `[${{ Bronze: 'Bronze', Silver: 'Prata', Gold: 'Ouro', Rainbow: 'Arco-íris' }[k]}]`)
+function medalhas(c) {
+  const list = steps(c.path)
+  if (!list.length) return ''
+  medalMap ??= sources(db.events, db.zb, db.missions)
+  const p = verdicts(), o = own[c.id]
+  const fight = (s, one) => `<a class="box" href="#/equipa/${s.key}"><b>${esc(s.name)}</b> <span class="dim">${esc(s.diff ?? '')}</span><div class="dim">${one ? '' : s.gives.map(([n, l]) => esc(medal(n)) + (l ? ` a partir do nível ${l}` : '')).join(' · ')}</div>${badge(s.key, p)}<div style="color:var(--accent)">Ver a equipa para passar ›</div></a>`
+  return `<details class="box" ${o && undone(c, o) ? 'open' : ''}><summary><b>🏅 Medalhas para evoluir</b> <span class="dim">${list.map(x => x.name).join(' · ')}</span></summary>${list.map(x => {
+    const { list: at, main: few, lost } = where(x, medalMap, c.id), top = Math.max(few, Math.min(3, at.length)), main = at.slice(0, top), rest = at.slice(top, top + 20)
+    return `<h3>${x.name}${x.to ? ` <span class="dim">${esc(x.to)}</span>` : ''}</h3>${x.medals.length ? `<div class="chips">${x.medals.map(([n, k]) => `<span>${esc(medal(n))} <b>×${k}</b></span>`).join('')}</div>` : '<p class="dim">Não precisa de medalhas.</p>'}
+      ${main.map(s => fight(s)).join('')}${rest.length ? `<details><summary>Mais ${at.length - top} sítio${at.length - top > 1 ? 's' : ''}</summary>${rest.map(s => fight(s)).join('')}${at.length > top + 20 ? `<p class="dim">e mais ${at.length - top - 20}</p>` : ''}</details>` : ''}
+      ${lost.length ? `<p class="dim">Sem combate nem missão na fonte neste momento: ${lost.map(n => esc(medal(n))).join(', ')}. Pode ser de um evento que já saiu, de um torneio ou de uma loja do jogo.</p>` : ''}`
+  }).join('')}</details>`
+}
+
 function carta(id) {
   const c = byId.get(+id)
   if (!c) return missing()
@@ -166,6 +229,7 @@ function carta(id) {
     <button class="main" id="own" style="margin:12px 0">${own[id] ? '✓ Tenho esta carta (tocar para retirar)' : 'Marcar como minha'}</button>
     <div class="seg" role="group" aria-label="Evolução">${forms(c).map(x => `<button data-form="${x}" aria-pressed="${x === form}">${FORM[x]}</button>`).join('')}</div>
     ${['UR', 'LR'].includes(c.r) ? `<a class="box" href="#/equipa/carta/${c.id}"><b>🏆 Melhor equipa para esta carta</b><div class="dim">Com todas as cartas do jogo ou só com a tua box</div></a>` : ''}
+    ${medalhas(c)}
     ${own[id] ? `<label class="box row"><span>Por evoluir ou treinar<span class="dim" style="display:block">Fica fora das equipas até a teres pronta.</span></span><input id="todo" type="checkbox" ${own[id].todo ? 'checked' : ''}></label><div class="dim">Potencial (cópias)</div><div class="seg" role="group" aria-label="Potencial">${DUPES.map((d, i) => `<button data-d="${i}" aria-pressed="${own[id].dupes === i}">${d}</button>`).join('')}</div>` : ''}
     <table><tr><th>Nível máximo</th><th>HP</th><th>ATK</th><th>DEF</th></tr><tr><td>${FORM[form]}</td><td>${s('hp')}</td><td>${s('atk')}</td><td>${s('def')}</td></tr></table>
     <h3>Líder</h3><div>${esc(tr(f.leader))}</div><h3>Super ataques</h3>${(f.sa ?? []).map(x => `<p><b>${esc(x.n)}</b> <span class="dim">${esc(x.ki)}</span><br><span class="pre">${esc(tr(x.d))}</span></p>`).join('')}
@@ -174,7 +238,6 @@ function carta(id) {
     ${['UR', 'LR'].includes(c.r) ? potencial(c, form) : ''}
     <h3>Links</h3><div class="chips">${c.links.map(i => `<span title="${esc(names.links.get(i)?.[1])}">${esc(names.links.get(i)?.[0])}</span>`).join('')}</div>
     <h3>Categorias</h3><div class="chips">${c.cats.map(i => `<span>${esc(names.cats.get(i))}</span>`).join('')}</div>
-    ${c.path.length ? `<h3>Caminho de awakenings</h3><ol>${c.path.map(p => `<li>${esc(p.replace(/ \{\d+\}/, ''))}</li>`).join('')}</ol>` : ''}
     <p><button id="lang">${english ? 'Ver em português' : 'Ver texto original (inglês)'}</button></p><p class="dim"><a style="color:inherit" href="https://dokkan.fyi/characters/${c.id}">Ver no DOKKAN.FYI</a></p>`
     $('#lang').onclick = () => { english = !english; localStorage.setItem('en', english ? '1' : '0'); draw() }
     $('#own').onclick = () => { if (own[id]) delete own[id]; else own[id] = { form, dupes: 0 }; saveOwn(); draw() }
@@ -205,7 +268,7 @@ function plano() {
   const p = verdicts()
   if (p) return showPlan(p)
   view.innerHTML = '<p class="empty" id="run" role="status">A testar a tua box contra todos os eventos… Pode demorar um ou dois minutos. Mantém este ecrã aberto.</p>'
-  const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.map(z => `z/${z.id}`)]
+  const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.flatMap(z => z.senemy ? [`z/${z.id}`, `zn/${z.id}`] : [`z/${z.id}`])]
   const fights = [...new Set(all)].map(key => ({ key, x: context(...key.split('/')) })).filter(f => f.x.phases.length).map(({ key, x }) => ({ key, phases: harder(x.phases, factor), need: x.rules.flatMap(r => requirements(r, names)), ban: x.rules.flatMap(r => [...(banned(r) ?? [])]) }))
   const mark = stamp(), id = current().id, w = worker = new Worker('js/calculo.js', { type: 'module' })
   w.onmessage = ({ data }) => {
@@ -221,7 +284,7 @@ function showPlan(p) {
   const title = k => context(...k.split('/'))?.title ?? '', vs = Object.entries(p.now), n = f => vs.filter(([, v]) => f(v)).length
   const groups = { passa: v => v[0] === 'passa', arriscado: v => v[0] === 'arriscado' && v[1] !== 'passa', evoluir: v => v[0] !== 'passa' && v[1] === 'passa', falha: v => v[0] === 'falha' && v[1] !== 'passa' }
   const label = { passa: '✓ Já passas', evoluir: '⬆ Passas se completares cartas', arriscado: '! Arriscados', falha: '✕ Ainda não passas' }
-  const areas = [...db.events.map(a => ({ n: a.name, ks: a.quests.map(q => [`fase/${q.id}`, `${q.name} ${q.diff}`]) })), { n: 'Extreme Z-Battles', ks: db.zb.map(z => [`z/${z.id}`, z.name]) }]
+  const areas = [...db.events.map(a => ({ n: a.name, ks: a.quests.map(q => [`fase/${q.id}`, `${q.name} ${q.diff}`]) })), { n: 'Extreme Z-Battles', ks: db.zb.flatMap(z => z.senemy ? [[`zn/${z.id}`, z.name], [`z/${z.id}`, `${z.name} (Super)`]] : [[`z/${z.id}`, z.name]]) }]
   const unknown = db.events.flatMap(a => a.quests).filter(q => !q.enemies.length).length
   view.innerHTML = `<h2>${n(groups.passa)} de ${vs.length} combates</h2><p>É o que a ${esc(current().name)} já deve passar com as cartas prontas. Com todas completas seriam ${n(v => v[1] === 'passa')}.</p>
     <h2>O que evoluir primeiro</h2>${p.steps.length ? p.steps.map((s, i) => `<div class="box"><b>${i + 1}. ${s.cards.length ? `Completa ${s.cards.length === 1 ? 'esta carta' : `estas ${s.cards.length} cartas`}` : 'Já tens as cartas para esta equipa'}</b><div class="dim">e deves passar mais ${s.wins.length} combate${s.wins.length === 1 ? '' : 's'}</div><div class="grid">${s.cards.map(c => card(byId.get(c))).join('')}</div>
@@ -255,6 +318,7 @@ function context(kind, id) {
   if (kind === 'carta' || kind === 'minhas') { const c = byId.get(+id); return c && { title: 'Melhor equipa', phases: [], rules: [], star: c, whole: kind === 'carta' } }
   if (kind === 'livre') return { title: 'Equipa livre', phases: [], rules: [] }
   if (kind === 'fase') { const q = db.events.flatMap(a => a.quests).find(x => x.id == id); return q && { title: q.name, phases: q.enemies, rules: q.req.map(r => r[0]), noData: !q.enemies.length, stageId: q.stage, key: `fase/${id}` } }
+  if (kind === 'zn') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: [z.enemy].filter(Boolean), rules: [], good: z.good, key: `zn/${id}` } }
   if (kind === 'z') { const z = db.zb.find(x => x.id == id); return z && { title: `Z-Battle: ${z.name}`, phases: zEnemy(z), rules: [], good: z.good, key: `z/${id}` } }
   const m = db.missions.flatMap(g => g.list).find(x => x.id == id)
   if (!m) return null

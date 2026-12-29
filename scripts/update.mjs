@@ -52,6 +52,10 @@ const enemy = e => ({
   sk: (e.skills ?? []).map(s => [s.type, s.name, (s.values ?? [])[0] ?? null, s.description]),
 })
 
+const medals = l => [...new Set((l ?? []).filter(d => d.item_type === 'AwakeningItem' && d.item).map(d => flat(d.item.name)))]
+// Medalhas de uma Extreme Z-Battle e o primeiro nível que as dá.
+const levels = s => { const out = {}; for (const c of s?.check_points ?? []) for (const n of medals((c.normal_reward_tables ?? []).flatMap(t => t.normal_rewards ?? []))) out[n] = Math.min(out[n] ?? 99, c.level); return Object.entries(out) }
+
 async function events() {
   const old = new Map(load('events', []).flatMap(a => a.quests).map(q => [q.id, q])), areas = await pages('stages/events', 'areas'), out = []
   let n = 0
@@ -60,10 +64,10 @@ async function events() {
     for (const q of a.quests) {
       const id = q.stages.at(-1)?.id
       if (!id) continue
-      if (old.has(q.id) && old.get(q.id).stage === id) { quests.push(old.get(q.id)); continue }
+      if (old.has(q.id) && old.get(q.id).stage === id && old.get(q.id).drops) { quests.push(old.get(q.id)); continue }
       const page = await props(`stages/${id}`), s = page?.stage
       if (!s) continue
-      quests.push({ id: q.id, stage: id, name: flat(q.name), diff: s.difficulty, start: q.start_date, req: (page.restrictions ?? []).map(r => [flat(r.description), r.categories.map(c => c.id)]), bonus: (s.quest.category_bonuses ?? []).map(b => b.category?.id ?? b.id), enemies: s.enemies.map(enemy) })
+      quests.push({ id: q.id, stage: id, name: flat(q.name), diff: s.difficulty, start: q.start_date, req: (page.restrictions ?? []).map(r => [flat(r.description), r.categories.map(c => c.id)]), bonus: (s.quest.category_bonuses ?? []).map(b => b.category?.id ?? b.id), enemies: s.enemies.map(enemy), drops: medals(s.boss_drops) })
       if (++n % 50 === 0) console.log(`fases lidas: ${n}`)
     }
     if (quests.length) out.push({ id: a.id, name: flat(a.name), img: a.images?.banner, quests })
@@ -78,11 +82,11 @@ async function zbattles() {
   const map = await get(xml.match(/https:\/\/dokkan\.fyi\/(\S*sitemap-z-battles\.xml)/)[1])
   const out = []
   for (const id of [...new Set([...map.matchAll(/z-battles\/(\d+)</g)].map(m => +m[1]))]) {
-    if (old.get(id)?.seen > now - 14 * 864e5) { out.push(old.get(id)); continue }
+    if (old.get(id)?.seen > now - 14 * 864e5 && old.get(id).med) { out.push(old.get(id)); continue }
     const p = await props(`z-battles/${id}`)
     if (!p) continue
     const last = l => { const x = l?.at(-1); return x && enemy({ battle: x.level, character: x.enemy_card, hp: x.hp, atk: x.atk, def: x.def, skills: x.skills }) }
-    out.push({ id, name: p.stage.name, nick: p.stage.nickname, img: p.stage.images?.banner, super: p.stage.has_super, enemy: last(p.levels), ...(p.superLevels && { senemy: last(p.superLevels) }), good: (p.stage.beneficial_items ?? []).map(b => [b.label, b.categories.map(c => c.id), b.link_skills.map(l => l.id)]), for: (p.stage.eza_characters ?? []).map(c => c.id), seen: now })
+    out.push({ id, name: p.stage.name, nick: p.stage.nickname, img: p.stage.images?.banner, super: p.stage.has_super, enemy: last(p.levels), ...(p.superLevels && { senemy: last(p.superLevels) }), med: levels(p.stage), smed: levels(p.superStage), good: (p.stage.beneficial_items ?? []).map(b => [b.label, b.categories.map(c => c.id), b.link_skills.map(l => l.id)]), for: (p.stage.eza_characters ?? []).map(c => c.id), seen: now })
   }
   save('zbattles', out)
   console.log(`Z-Battles: ${out.length}`)

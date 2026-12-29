@@ -98,3 +98,26 @@ test('melhor equipa para uma carta: a carta entra sempre e o líder reforça-a',
   const r = build(all.filter(u => u === star || u.same !== star.same), 'bal', names, { star })
   assert.ok(r.team.includes(star)); assert.ok(r.leader === star || boost(r.leader.leader, star).def > 0)
 })
+test('medalhas: lê as quantidades e encontra o combate certo', async () => {
+  const { steps, sources, where } = await import('../js/medalhas.js')
+  const path = ['[A] X {10}', 'Dokkan Awakening into [B] X, Y {11} (Awakening Medals: Golden Frieza x77)', 'Extreme Z-Awakening (Awakening Medals: X [Bronze] x15, X [Rainbow] x30, Perdida x1)'], st = steps(path)
+  assert.deepEqual(st.map(s => [s.kind, s.id, s.medals.length]), [['dokkan', 11, 1], ['eza', 0, 3]])
+  const map = sources([{ name: 'E', quests: [{ id: 5, name: 'Q', diff: 'Z', drops: ['Golden Frieza'] }] }], [{ id: 1, name: 'Outro', for: [99], med: [['X [Bronze]', 5]] }, { id: 2, name: 'X', senemy: {}, for: [11], med: [['X [Bronze]', 5], ['X [Rainbow]', 30]] }])
+  assert.equal(where(st[0], map, 11).list[0].key, 'fase/5')
+  const w = where(st[1], map, 11)
+  assert.deepEqual(w.list.map(x => [x.key, x.gives.length]), [['zn/2', 2]]); assert.deepEqual(w.lost, ['Perdida'])
+})
+test('vídeo da box: segue a lista a deslizar e avisa quando salta depressa demais', async () => {
+  const { follow, WIDTH, COLS, LINES, STEP, X0, Y0 } = await import('../js/retratos.js')
+  const d = read('retratos'), size = COLS * LINES * 3, count = 200, px = new Uint8Array(Buffer.from(d.px, 'base64')).subarray(0, count * size)
+  const frame = off => {
+    const im = { width: WIDTH, height: 1764, data: new Uint8Array(WIDTH * 1764 * 4) }
+    for (let k = 0; k < 60; k++) { const top = 502 + Math.floor(k / 5) * 252.8 - off; if (top < 250 || top > 1764) continue
+      for (let i = 0; i < COLS * LINES; i++) { const X = Math.round(-1 + (k % 5) * 217.7 + (X0 + (i % COLS) * STEP) * 0.845), Y = Math.round(top + (Y0 + Math.floor(i / COLS) * STEP) * 0.845)
+        for (let y = -4; y < 5; y++) if (Y + y >= 492 && Y + y < 1761) for (let x = -4; x < 5; x++) for (let c = 0; c < 3; c++) im.data[((Y + y) * WIDTH + X + x) * 4 + c] = px[(k * 3 * COLS * LINES + i) * 3 + c] } }
+    return im
+  }
+  const slow = follow(px, count); for (let off = 0; off <= 1800; off += 300) slow.feed(frame(off)); slow.end()
+  assert.equal(slow.lost, 0); assert.deepEqual([...new Set(slow.cells.map(c => c.i))].sort((a, b) => a - b), Array.from({ length: 60 }, (_, k) => k * 3))
+  const fast = follow(px, count); fast.feed(frame(0)); fast.feed(frame(1700)); assert.equal(fast.lost, 1)
+})
