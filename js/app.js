@@ -25,11 +25,15 @@ const useFoes = () => { for (const q of db.events.flatMap(a => a.quests)) if (q.
 
 async function load() {
   const json = n => fetch(`data/${n}.json`).then(r => r.ok ? r.json() : null).catch(() => null)
-  const [cards, nm, events, zb, missions, extra, meta] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta'].map(json))
+  const [cards, nm, events, zb, missions, extra, meta, from] = await Promise.all(['cards', 'names', 'events', 'zbattles', 'missions', 'extra', 'meta', 'origens'].map(json))
   if (!cards || !nm) { view.innerHTML = '<p class="empty">Não consegui carregar as cartas. Verifica a ligação à internet e abre a app outra vez.</p>'; return }
-  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {} })
+  Object.assign(db, { cards: cards.sort((a, b) => ORDER[a.r] - ORDER[b.r] || (b.rel.latest ?? '').localeCompare(a.rel.latest ?? '')), events: events ?? [], zb: zb ?? [], missions: missions ?? [], extra: extra ?? { mem: [], sum: [], news: [] }, meta: meta ?? {}, from: from ?? {} })
   names = { cats: new Map(nm.cats), links: new Map(nm.links.map(([i, n, d]) => [i, [n, d]])), catSet: new Set(nm.cats.map(c => c[1])) }
   byId = new Map(cards.map(c => [c.id, c]))
+  // Prémios de missões que são cartas: a fonte só dá o número da primeira forma.
+  const first = new Map(cards.flatMap(c => [c.id, ...c.path.flatMap(p => [...p.matchAll(/\{(\d+)\}/g)].map(m => +m[1]))].map(i => [i, c])))
+  db.given = new Map()
+  for (const g of db.missions) for (const m of g.list) for (const x of m.rw) if (x[2]) { const c = first.get(x[2]); x[0] = c?.name ?? 'Carta'; if (c) db.given.set(c.id, [...(db.given.get(c.id) ?? []), m]) }
   useFoes(); tune(); count(); route()
 }
 
@@ -51,7 +55,7 @@ const beaten = key => (games[current().id] ?? []).some(g => g.won && g.key === k
 
 // Veredito guardado da box inteira. Só vale enquanto a box, os dados e os registos forem os mesmos.
 const plans = JSON.parse(localStorage.getItem('planos') ?? '{}')
-const stamp = () => { let h = 0; for (const ch of JSON.stringify([3, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
+const stamp = () => { let h = 0; for (const ch of JSON.stringify([4, own, foes, factor, (db.meta.at ?? '').slice(0, 10)], (k, v) => k === 'step' ? undefined : v)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h }
 const verdicts = () => { const p = plans[current().id]; return p?.stamp === stamp() ? p : null }
 // Missões que o utilizador já fez, por conta.
 const did = JSON.parse(localStorage.getItem('feitas') ?? '{}'), isDone = id => (did[current().id] ?? []).includes(id)
@@ -342,7 +346,7 @@ function refresh() {
   const mine = inBox(), mark = stamp(), id = current().id
   if (worker?.mark === mark && worker.id === id) return
   worker?.terminate(); worker = null
-  if (mine.length < 6 || verdicts() || broken === mark) return
+  if (mine.length < 6 || verdicts()?.gifts || broken === mark) return
   const all = [...db.events.flatMap(a => a.quests.map(q => `fase/${q.id}`)), ...db.zb.flatMap(z => z.senemy ? [`z/${z.id}`, `zn/${z.id}`] : [`z/${z.id}`])]
   const fights = [...new Set(all)].map(key => ({ key, x: context(...key.split('/')) })).filter(f => f.x.phases.length).map(({ key, x }) => ({ key, phases: harder(x.phases, factor), need: x.rules.flatMap(r => requirements(r, names)), ban: x.rules.flatMap(r => [...(banned(r) ?? [])]) }))
   const w = worker = Object.assign(new Worker('js/calculo.js', { type: 'module' }), { mark, id })
@@ -352,13 +356,13 @@ function refresh() {
     if (worker !== w) return
     if (data.soon) { quick = { mark, id, ...data.soon }; if (atHome()) inicio(); return }
     if (data.p) return say(text(Math.round(data.p * 90)))
-    w.terminate(); worker = null
+    if (data.gifts) { w.terminate(); worker = null; if (plans[id]?.stamp !== mark) return; plans[id].gifts = data.gifts; localStorage.setItem('planos', JSON.stringify(plans)); if (/^#\/gratis/.test(location.hash)) gratis(); const el = $('#free'); if (el) el.innerHTML = freeBox(verdicts()); return }
     plans[id] = { stamp: mark, ...data.out }; localStorage.setItem('planos', JSON.stringify(plans))
     if (location.hash.startsWith('#/plano')) plano()
     if (atHome()) inicio()
   }
   w.onerror = e => { console.error(e); w.terminate(); if (worker === w) worker = null; broken = mark; say('O cálculo falhou. Fecha a app, volta a abri-la e tenta outra vez.') }
-  w.postMessage({ names, fights, list: urgent().blocks.filter(b => b.x.phases.length).flatMap(b => b.ms.map(m => chore(b, m))), ready: mine.filter(([, o]) => !o.todo), full: mine.map(([c, o]) => [c, maxed(c, o)]) })
+  w.postMessage({ names, fights, gift: wanted().filter(c => origin(c).length).map(c => [c, { form: forms(c).at(-1), dupes: 0, todo: true }]), list: urgent().blocks.filter(b => b.x.phases.length).flatMap(b => b.ms.map(m => chore(b, m))), ready: mine.filter(([, o]) => !o.todo), full: mine.map(([c, o]) => [c, maxed(c, o)]) })
 }
 const atHome = () => /^(#\/inicio)?$/.test(location.hash)
 
@@ -398,7 +402,7 @@ function inicio() {
     ${seq.length ? sect('seq', '📋 A minha sequência', `${seq.length} cartas por evoluir`, `<div class="grid box5">${seq.slice(0, 5).map((x, i) => card(x.c, `${i + 1}.º`, art(x.c))).join('')}</div><p style="margin-bottom:0"><a style="color:var(--accent)" href="#/plano">Ver os passos e os eventos ›</a></p>`) : ''}`
   view.querySelectorAll('[data-did]').forEach(b => b.onclick = () => { setDone(+b.dataset.did, true); const y = scrollY; inicio(); scrollTo(0, y) })
 }
-const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
+const MORE = [['eventos', '⚔️ Eventos', 'Todas as fases, com o que já passas'], ['missoes', '🎯 Missões', 'Todas as missões do jogo'], ['plano', '🃏 A minha sequência', 'Que carta evoluir a seguir, e o que já passas'], ['gratis', '🎁 Cartas grátis', 'As que te faltam, onde se ganham e quais ajudam'], ['equipa/livre/0', '⚖️ Equipa livre', 'As melhores equipas da tua box, sem evento escolhido'], ['contas', '👥 As minhas contas', 'Mudar de conta ou criar outra'], ['novidades', '📰 Novidades', 'Cartas novas, banners e notícias']].map(([h, n, d]) => `<a class="box" href="#/${h}"><b>${n}</b><div class="dim">${d}</div></a>`).join('')
 function mais() { view.innerHTML = MORE }
 
 function plano() {
@@ -408,6 +412,32 @@ function plano() {
   refresh()
   view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`
 }
+// Onde se ganha hoje uma carta grátis: [{ t: texto, h: ligação }], do mais simples para o mais demorado.
+function origin(c) {
+  const f = db.from[c.id] ?? {}, soon = d => !d || new Date(d.replace(' ', 'T') + 'Z') > Date.now()
+  const quests = (f.d ?? []).flatMap(([id, diff]) => db.events.flatMap(a => a.quests.filter(q => q.id === id).map(q => ({ t: `Ganha-se em ${a.name}: ${q.name} (${diff})`, h: `#/equipa/fase/${id}` }))))
+  return [...quests, ...(db.given.get(c.id) ?? []).slice(0, 2).map(m => ({ t: `Missão: ${short(m)}`, h: `#/equipa/missao/${m.id}` })),
+    ...(f.t ?? []).filter(x => soon(x[2])).sort((a, b) => a[1] - b[1]).slice(0, 1).map(([n, k]) => ({ t: `Troca na loja da Baba por ${k.toLocaleString('pt-PT')} × ${n}` })), ...(f.w ? [{ t: 'Prémio do World Tournament' }] : [])]
+}
+const wanted = () => db.cards.filter(c => c.free && ['UR', 'LR'].includes(c.r) && !own[c.id])
+const giftRow = (c, g) => { const o = origin(c); return `<div class="row task"><div style="flex:0 0 60px">${card(c, '', stages(c)[0]).replace(/<span>.*<\/span>/, '')}</div><div><b>${esc(c.name)}</b> <span class="dim">${c.r} ${c.ty}</span>${g ? `<div style="color:var(--accent)">Com ela completa, passas mais ${g.wins.length} combate${g.wins.length === 1 ? '' : 's'} do que hoje</div>${g.only ? `<div class="dim">${g.only} desses não consegues só com as cartas da tua sequência.</div>` : ''}` : ''}${o.slice(0, 2).map(x => `<div>${x.h ? `<a href="${x.h}">${esc(x.t)}</a>` : esc(x.t)}</div>`).join('') || '<div class="dim">A fonte não diz onde se ganha agora.</div>'}</div></div>` }
+const freeBox = p => {
+  if (!p.gifts) return '<p class="dim">A testar também as cartas grátis que te faltam…</p>'
+  const free = p.gifts.filter(g => byId.has(g.id) && !own[g.id])
+  return sect('gratis', '🎁 Cartas grátis que te faltam', free.length ? `${free.length} ajudam a passar o que falta` : 'nenhuma dá combates novos', `${free.slice(0, 3).map(g => giftRow(byId.get(g.id), g)).join('')}<p style="margin-bottom:0"><a style="color:var(--accent)" href="#/gratis">Ver todas, também as que são só para a coleção ›</a></p>`, true)
+}
+function gratis() {
+  if (inBox().length < 6) { view.innerHTML = '<p class="empty">Marca pelo menos 6 cartas na tua box para eu saber que cartas te faltam.</p><a class="box" href="#/cartas"><b>Ir marcar cartas</b></a>'; return }
+  const p = verdicts()
+  if (!p?.gifts) { refresh(); if (p) progressText = 'A testar as cartas grátis nas tuas equipas…'; view.innerHTML = `<p class="empty" id="run" role="status">${esc(progressText)}</p>`; return }
+  const help = p.gifts.filter(g => byId.has(g.id) && !own[g.id]), ids = new Set(help.map(g => g.id)), rest = wanted().filter(c => !ids.has(c.id)), can = rest.filter(c => origin(c).length), no = rest.filter(c => !origin(c).length)
+  const part = (k, t, d, l, open) => l.length ? sect(k, t, `${l.length} carta${l.length === 1 ? '' : 's'}`, `<p class="dim">${d}</p>${l.join('')}`, open) : ''
+  view.innerHTML = `<p class="dim">Cartas UR e LR que se ganham sem summons e que ainda não tens. Toca numa para ver as medalhas.</p>
+    ${part('g1', '🎁 Ajudam a passar o que falta', 'Os números são por carta e repetem-se entre elas: não se somam.', help.map(g => giftRow(byId.get(g.id), g)), true) || '<p class="box">Nenhuma te dá combates novos. As da tua sequência ajudam mais.</p>'}
+    ${part('g2', '📚 Só para a coleção', 'Sozinhas, dão à tua box menos de 5 combates novos, ou nenhum.', can.map(c => giftRow(c)))}
+    ${part('g3', '❔ Sem origem conhecida', 'São grátis, mas a fonte não diz onde se ganham agora. Podem ser de eventos que já acabaram.', no.map(c => giftRow(c)))}`
+}
+
 // Ordem por que compensa evoluir a box: { c, i, step, at, ok, wins, team }.
 function order(p) {
   medalMap ??= sources(db.events, db.zb, db.missions)
@@ -428,6 +458,7 @@ function showPlan(p) {
   const areas = [...db.events.map(a => ({ n: a.name, ks: a.quests.map(q => [`fase/${q.id}`, `${q.name} ${q.diff}`]) })), { n: 'Extreme Z-Battles', ks: db.zb.flatMap(z => z.senemy ? [[`zn/${z.id}`, z.name], [`z/${z.id}`, `${z.name} (Super)`]] : [[`z/${z.id}`, z.name]]) }]
   const unknown = db.events.flatMap(a => a.quests).filter(q => !q.enemies.length).length
   view.innerHTML = `<h2>${n(groups.passa)} de ${vs.length} combates</h2><p>É o que a ${esc(current().name)} já deve passar com as cartas prontas. Com todas completas seriam ${n(v => v[1] === 'passa')}.</p>
+    <div id="free">${freeBox(p)}</div>
     <h2>A tua sequência</h2>${seq.length ? `<p class="dim">Evolui por esta ordem. Refaz-se sozinha sempre que mudas a box.</p>${seq.slice(0, 15).map((x, i) => seqItem(x, i + 1)).join('')}${seq.length > 15 ? `<button id="more">Ver as outras ${seq.length - 15} cartas</button>` : ''}` : '<p>Tens as cartas UR e LR todas completas.</p>'}
     <h2>Eventos</h2><div class="seg" role="group" aria-label="Filtro">${Object.keys(label).map(k => `<button data-g="${k}">${label[k]} (${n(groups[k])})</button>`).join('')}</div><div id="list"></div>
     <p class="dim">Previsão rápida, com as mesmas regras da página de cada evento. Lá, a equipa é afinada para o boss e pode correr melhor. ${unknown} fases ficaram de fora por a fonte não ter os inimigos.</p>`
@@ -649,8 +680,8 @@ function contas() {
 
 const missing = () => { view.innerHTML = '<p class="empty">Isto já não existe nos dados atuais.</p>' }
 // Botão da barra de baixo a que cada ecrã pertence.
-const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais' }
-const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
+const PLACE = { eventos: 'inicio', missoes: 'inicio', equipa: 'cartas', carta: 'cartas', contas: 'mais', gratis: 'plano' }
+const ROUTES = { inicio: ['Home', inicio], mais: ['Menu', mais], plano: ['A minha sequência', plano], gratis: ['Cartas grátis', gratis], eventos: ['Eventos', eventos], missoes: ['Missões', missoes], cartas: ['Cartas', cartas], novidades: ['Novidades', novidades], contas: ['As minhas contas', contas], carta: ['Carta', carta], equipa: ['Equipas', equipa] }
 function route() {
   if (!byId) return
   const [, name = 'inicio', ...args] = location.hash.split('/'), [title, fn] = ROUTES[name] ?? ROUTES.inicio

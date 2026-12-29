@@ -1,6 +1,6 @@
-// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|extra|retratos] (sem argumento: tudo)
+// Atualiza data/*.json. Uso: node scripts/update.mjs [cards|events|zbattles|missions|origens|extra|retratos] (sem argumento: tudo)
 import fs from 'node:fs'
-import { get, props, parseCard } from './fyi.mjs'
+import { get, part, props, parseCard } from './fyi.mjs'
 
 import { png } from './png.mjs'
 import { fingerprint } from '../js/retratos.js'
@@ -97,10 +97,30 @@ async function missions() {
   for (const c of await pages('missions', 'categories')) {
     if (!c.is_indefinite && new Date(c.ends_at.replace(' ', 'T') + 'Z') < now) continue
     const m = (await props(`missions/${c.id}`))?.category
-    if (m) out.push({ id: c.id, img: m.img, ends: c.is_indefinite ? null : c.ends_at, campaign: m.campaign?.name ?? m.campaign?.title ?? null, list: m.missions.map(x => ({ id: x.id, n: flat(x.name), d: flat(x.description), ch: x.characters.map(y => y.id), rw: x.rewards.map(r => [r.item?.name ?? r.item?.type ?? r.item_type, r.quantity]) })) })
+    if (m) out.push({ id: c.id, img: m.img, ends: c.is_indefinite ? null : c.ends_at, campaign: m.campaign?.name ?? m.campaign?.title ?? null, list: m.missions.map(x => ({ id: x.id, n: flat(x.name), d: flat(x.description), ch: x.characters.map(y => y.id), rw: x.rewards.map(r => [r.item?.name ?? r.item?.type ?? r.item_type, r.quantity, ...(r.item_type === 'Card' ? [r.item_id] : [])]) })) })
   }
   save('missions', out)
   console.log(`grupos de missões ativos: ${out.length}`)
+}
+
+// Onde se ganha cada carta grátis UR e LR: loja (t), fases (d) e torneio (w). A fonte só o diz na primeira forma da carta.
+async function origens() {
+  const old = load('origens', {}), out = {}, list = load('cards', []).filter(c => c.free && ['UR', 'LR'].includes(c.r))
+  const stale = new Set(list.filter(c => old[c.id]?.at < now - 7 * 864e5).sort((a, b) => old[a.id].at - old[b.id].at).slice(0, REVIEW).map(c => c.id))
+  let n = 0
+  for (const c of list) {
+    if (old[c.id] && !stale.has(c.id)) { out[c.id] = old[c.id]; continue }
+    const p = await part(`characters/${c.path[0]?.match(/\{(\d+)\}/)?.[1] ?? c.id}`, 'Character/CharacterShow', 'character,dropRewardStages')
+    const x = p?.character?.data ?? p?.character
+    if (!x) { if (old[c.id]) out[c.id] = old[c.id]; continue }
+    out[c.id] = {
+      at: now, t: (x.treasure_exchanges ?? []).map(e => [flat(e.treasure_item.name), e.discounted_price ?? e.price, e.ends_at]),
+      d: [...new Map((p.dropRewardStages ?? []).map(s => [s.quest_id, [s.quest_id, s.difficulty]])).values()], ...(x.is_world_tournament_reward && { w: true }),
+    }
+    if (++n % 25 === 0) { console.log(`origens lidas: ${n}`); save('origens', { ...old, ...out }) }
+  }
+  save('origens', out)
+  console.log(`origens: ${Object.keys(out).length} (${n} lidas de novo)`)
 }
 
 async function extra() {
@@ -127,7 +147,7 @@ async function retratos() {
   console.log(`retratos: ${ids.length} (${ids.length - old.ids.length} novos)`)
 }
 
-const jobs = { cards, events, zbattles, missions, extra, retratos }, only = process.argv.slice(2)
+const jobs = { cards, events, zbattles, missions, origens, extra, retratos }, only = process.argv.slice(2)
 for (const [name, job] of Object.entries(jobs)) {
   if (only.length && !only.includes(name)) continue
   // Uma fonte com erro não pode estragar nem parar as restantes: os dados anteriores ficam.

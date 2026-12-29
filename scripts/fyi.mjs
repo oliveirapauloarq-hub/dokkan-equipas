@@ -5,13 +5,13 @@ const PAUSE = 700
 let last = 0, queue = Promise.resolve()
 
 // Um pedido de cada vez, com pausa, para não sobrecarregar o site.
-export function get(path) {
+export function get(path, headers) {
   const job = queue.then(async () => {
     for (let attempt = 1; ; attempt++) {
       await new Promise(r => setTimeout(r, Math.max(0, last + PAUSE - Date.now())))
       last = Date.now()
       try {
-        const res = await fetch(BASE + path, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) })
+        const res = await fetch(BASE + path, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(30000) })
         if (res.status === 404) return null
         if (!res.ok) throw new Error('HTTP ' + res.status)
         return await res.text()
@@ -32,6 +32,14 @@ export function pageProps(html) {
   const json = attr ? unescape(attr[1]) : html.match(/<script[^>]*data-page=[^>]*>([\s\S]*?)<\/script>/)?.[1]
   if (!json) throw new Error('página sem dados: o formato do site mudou?')
   return JSON.parse(json).props
+}
+
+// Partes de uma página que o site só carrega depois (Inertia): um só pedido, em JSON.
+let version
+export async function part(path, component, only) {
+  version ??= (await get(path))?.match(/"version":"(\w+)"/)?.[1]
+  const t = await get(path, { 'X-Inertia': 'true', 'X-Requested-With': 'XMLHttpRequest', 'X-Inertia-Version': version ?? '', 'X-Inertia-Partial-Component': component, 'X-Inertia-Partial-Data': only })
+  return t && JSON.parse(t).props
 }
 
 export const props = async path => { const h = await get(path); return h && pageProps(h) }

@@ -182,3 +182,13 @@ test('etapas: o desenho por evoluir não se confunde com o final', async () => {
   assert.deepEqual(get(1012220), [1012220, 1012220]) // SSR
   assert.deepEqual(get(1021651), [1021650])
 })
+
+test('cartas grátis: só ajudam as que dão combates novos, e nunca se misturam com as da box', async () => {
+  const { plan, gifts } = await import('../js/engine.js')
+  const lr = read('cards').filter(c => c.r === 'LR'), mk = (c, dupes, form) => unit(c, { form, dupes, todo: true }, names), weak = lr.slice(-12).map(c => ({ ...mk(c, 0, 'base'), own: { form: 'base', dupes: 0 } }))
+  const foe = atk => [{ n: 'X', ty: 'STR', cl: 'Super', hp: 20000000, atk, def: 100000, sk: [] }], gift = lr.slice(0, 20).filter(c => !weak.some(u => u.same === c.same)).map(c => mk(c, 4, forms(c).at(-1)))
+  const fights = [...Array.from({ length: 40 }, (_, i) => 5e4 * 1.1 ** i), 9e8].map((a, i) => ({ key: 'k' + i, phases: foe(a), need: [], ban: [] })), p = plan(weak, weak, fights, names), list = gifts(p.miss, gift, p.steps, names)
+  assert.ok(list.length)
+  for (const g of list) { assert.ok(gift.some(u => u.id === g.id) && g.team.includes(g.id)); assert.ok(g.wins.every(k => p.now[k][0] !== 'passa')); assert.equal(g.team.filter(i => gift.some(u => u.id === i)).length, 1) }
+  assert.deepEqual(gifts(p.miss, [], p.steps, names), [])
+})

@@ -425,9 +425,10 @@ export function squads(units, names, need = []) {
 }
 export const judge = (teams, phases) => teams.reduce((top, r) => { const sim = simulate(r, phases); return !top || sim.rank > top.sim.rank ? { r, sim } : top }, null)
 
+// miss: equipas de hoje que falham, com os combates de cada uma, para gifts().
 // fights: [{ key, phases, need, ban }]. Devolve o veredito de cada combate com as cartas prontas e o que compensa completar.
 export function plan(ready, full, fights, names, say = () => {}) {
-  const groups = Map.groupBy(fights, f => JSON.stringify([f.need, f.ban])), now = {}, open = []
+  const groups = Map.groupBy(fights, f => JSON.stringify([f.need, f.ban])), now = {}, open = [], miss = new Map()
   let n = 0
   for (const fs of groups.values()) {
     const { need, ban } = fs[0], ok = u => !ban.includes(u.title)
@@ -436,6 +437,7 @@ export function plan(ready, full, fights, names, say = () => {}) {
     for (const f of fs) {
       const x = judge(a, f.phases), y = x?.sim.verdict === 'passa' ? null : judge(b, f.phases)
       now[f.key] = [x?.sim.verdict ?? 'falha', y?.sim.verdict ?? x?.sim.verdict ?? 'falha']
+      if (x && x.sim.verdict !== 'passa') { const k = x.r.team.map(u => u.id).join() + JSON.stringify([need, ban]); (miss.get(k) ?? miss.set(k, { team: x.r.team, need, ban, fs: [] }).get(k)).fs.push(f) }
     }
     const left = fs.filter(f => now[f.key][0] !== 'passa' && now[f.key][1] === 'passa')
     if (left.length) for (const r of b) { const wins = left.filter(f => simulate(r, f.phases).verdict === 'passa'); if (wins.length) open.push({ team: r.team, wins }) }
@@ -467,7 +469,28 @@ export function plan(ready, full, fights, names, say = () => {}) {
     for (const o of open) if (!lack(o.team).length) o.wins.forEach(f => { if (!won.has(f.key)) { won.add(f.key); wins.push(f) } })
     steps.push({ cards: cards.map(u => u.id), team: best.team.map(u => u.id), wins: wins.map(f => f.key) })
   }
-  return { now, steps }
+  return { now, steps, miss: [...miss.values()] }
+}
+
+// Cartas grátis que o utilizador não tem (units) e que, sozinhas, fazem passar combates que hoje falham: { id, wins, team, only }.
+// only: quantos desses os passos da própria box não resolvem. Abaixo de 5 não conta como ajuda: quase qualquer carta os dá.
+// shortcut: troca só o líder ou as 3 cartas mais fracas de cada equipa; testar as 6 se faltarem cartas de nicho.
+export function gifts(miss, units, steps, names) {
+  const help = new Map(), won = new Set(steps.flatMap(s => s.wins)), score = u => averages(u, MODES.bal).score
+  for (const { team, need, ban, fs } of miss) {
+    const slots = [0, ...team.map((u, i) => [score(u), i]).slice(1).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1])]
+    for (const u of units) for (const i of slots) {
+      if (ban.includes(u.title) || team.some((x, j) => j !== i && x.same === u.same)) continue
+      const t = team.with(i, u)
+      if (need.some(q => t.filter(y => meets(y, q)).length < q.n)) continue
+      const c = compose(t, names), wins = fs.filter(f => simulate(c, f.phases).verdict === 'passa')
+      if (!wins.length) continue
+      const h = help.get(u.id) ?? help.set(u.id, { keys: new Set(), top: 0 }).get(u.id)
+      wins.forEach(f => h.keys.add(f.key))
+      if (wins.length > h.top) { h.top = wins.length; h.team = t.map(y => y.id) }
+    }
+  }
+  return [...help].filter(([, h]) => h.keys.size > 4).map(([id, h]) => ({ id, wins: [...h.keys], team: h.team, only: [...h.keys].filter(k => !won.has(k)).length })).sort((a, b) => b.wins.length - a.wins.length)
 }
 
 // Missões com prazo: { id, block, phases, need, ban, limit, loose, deal }. tasks: veredito de cada uma e, se só passar com cartas por completar, quais.

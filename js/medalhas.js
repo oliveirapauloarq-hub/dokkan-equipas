@@ -19,7 +19,7 @@ export function sources(events, zb, missions = []) {
   }
   // As missões só contam para medalhas que nenhum combate dá.
   const fights = new Set(map.keys())
-  for (const g of missions) for (const m of g.list) for (const [n] of m.rw) if (!fights.has(n)) add(n, { key: `missao/${m.id}`, name: `Missão: ${m.d || m.n}` })
+  for (const g of missions) for (const m of g.list) for (const [n, , card] of m.rw) if (!card && !fights.has(n)) add(n, { key: `missao/${m.id}`, name: `Missão: ${m.d || m.n}` })
   return map
 }
 
